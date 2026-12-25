@@ -5,7 +5,8 @@ puddles with sharp reflections, glossier floors, and colours that leave people's
 
 YOU NEED
 - The base package npu-fsr4 of the same version. Its menu is where the effects are chosen.
-- REDGraph 0.7.4, which its makers want everyone to download for themselves.
+- REDGraph 0.7.4, which you download yourself: REDGraph-0.7.4.zip from
+  https://github.com/dimkatet/REDGraph/releases/tag/v0.7.4
 - RED4ext comes with this package. If you have it already, yours is left alone.
 
 INSTALL

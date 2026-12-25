@@ -7,6 +7,7 @@ YOU NEED
 - a Snapdragon X2 computer with Windows 11. FSR 4 also runs on X1 Elite, whose graphics card is much slower.
 - Cyberpunk 2077 version 2.x (made for 2.51)
 - Microsoft Visual C++ Redistributable for ARM64: https://aka.ms/vs/17/release/vc_redist.arm64.exe
+- The charger in, and Windows on full performance: Settings, System, Power & battery, Power mode, Best performance
 
 INSTALL
 1. Unpack the WHOLE zip to an ordinary folder.

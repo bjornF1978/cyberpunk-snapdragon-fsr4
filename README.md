@@ -117,7 +117,8 @@ game's FPS: with no limit it gives the NPU more than it can do and runs unevenly
 ## How I play
 
 Frame generation on, Performance tweaks off, and the extras on: faces, general scene effects and puddles. I think that works well.
-The first two are how the mod starts, too. These are my graphics settings in the game, on the X2 Elite with a 2560x1440 screen:
+The first two are how the mod starts, too. The charger is in, and Windows' power mode is on *Best performance*. These are my graphics
+settings in the game, on the X2 Elite with a 2560x1440 screen:
 
 | Setting | Mine | | Setting | Mine |
 |---|---|---|---|---|
@@ -143,7 +144,8 @@ The first two are how the mod starts, too. These are my graphics settings in the
 
 ## Packages
 
-It comes in three packages. **The base package is released first**, as a test version; the others follow.
+Download them under [Releases](https://github.com/bjornF1978/cyberpunk-snapdragon-fsr4/releases). There are three: take the base
+package, and the others if you want them.
 
 | Package | What is in it | Needs |
 |---------|---------------|-------|
@@ -161,8 +163,11 @@ Each part works without the ones after it, and the menu says what is not install
 - Cyberpunk 2077 version 2.x. The hidden maximum resolution and the effects were made for 2.51. If the game's code is not
   recognised, the menu says so and the rest still works.
 - [Microsoft Visual C++ Redistributable for ARM64](https://aka.ms/vs/17/release/vc_redist.arm64.exe).
-- For the effects: REDGraph 0.7.4. Put its zip beside `Install.cmd` as it is, and it is installed too. [RED4ext](https://github.com/wopss/RED4ext)
-  1.32.1 comes with the package.
+- For the effects: [REDGraph 0.7.4](https://github.com/dimkatet/REDGraph/releases/tag/v0.7.4), the file
+  `REDGraph-0.7.4.zip`. Put it beside `Install.cmd` as it is, and it is installed too. Newer versions have not been tried. [RED4ext](https://github.com/wopss/RED4ext) 1.32.1 comes with the package.
+- **The charger in, and full performance.** In Windows: Settings, System, Power & battery, Power mode, *Best performance*. If the
+  computer's maker has a setting of its own for this, choose performance there too. The NPU, the graphics card and the processor
+  share the same power, so when the computer saves on it, all three get slower.
 
 ## Install and remove
 
@@ -309,7 +314,7 @@ And for the extras:
 - [HyPER-GAN](https://github.com/stefanos50/HyPER-GAN) by Stefanos Pasios, for the photo look.
 - [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) by Xintao Wang, for sharper faces.
 - YuNet by Shiqi Yu, from [OpenCV's collection](https://github.com/opencv/opencv_zoo), which finds the faces.
-- [RED4ext](https://github.com/wopss/RED4ext) and REDGraph, which let the effects into the game.
+- [RED4ext](https://github.com/wopss/RED4ext) and [REDGraph](https://github.com/dimkatet/REDGraph), which let the effects into the game.
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime) by Microsoft and Qualcomm's QNN, which run it all on the NPU.
 
 ## Licenses
