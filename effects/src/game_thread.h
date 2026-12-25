@@ -83,6 +83,33 @@ bool callFloat(void* self, RED4ext::CBaseFunction* fn, float* out) {
     *out = v;
     return true;
 }
+// does the game itself call the place where this one stands inside? For the log, and to trust the rain map sooner (askCeilings).
+void askInside(RED4ext::Handle<RED4ext::IScriptable>* who) {
+    static RED4ext::CBaseFunction* fn = nullptr;
+    static bool looked = false;
+    if (!looked) {
+        looked = true;
+        auto* rtti = RED4ext::CRTTISystem::Get();
+        fn = rtti ? rtti->GetFunction("IsEntityInInteriorArea") : nullptr;
+        if (fn && !(fn->returnType && fn->returnType->type && fn->returnType->type->GetName() == RED4ext::CName("Bool") && fn->params.Size() == 1
+            && fn->params[0] && fn->params[0]->type && fn->params[0]->type->GetSize() == sizeof *who)) fn = nullptr;
+        logInfo(fn ? "The game can be asked whether the player is inside." : "The game cannot be asked whether the player is inside.");
+    }
+    if (!fn) return;
+    bool yes = false;
+    RED4ext::StackArgs_t args;
+    args.emplace_back(nullptr, who);
+    if (RED4ext::ExecuteFunction(static_cast<void*>(who->instance), fn, &yes, args)) g_gameInside.store(yes ? 1 : 0, std::memory_order_relaxed);
+}
+bool askInsideSafely(RED4ext::Handle<RED4ext::IScriptable>* who) {
+    __try {
+        askInside(who);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 void askWeather() {
     static bool looked = false, told = false;
     static RED4ext::CClass *weather = nullptr, *players = nullptr;
@@ -124,6 +151,12 @@ void askWeather() {
                 g_playerX.store(at.X, std::memory_order_relaxed);
                 g_playerY.store(at.Y, std::memory_order_relaxed);
                 g_feetTick.store(GetTickCount64(), std::memory_order_release);
+            }
+            static bool stopped = false;
+            if (player && !stopped && !askInsideSafely(&who)) {
+                stopped = true;
+                g_gameInside.store(-1, std::memory_order_relaxed);
+                logWarn("Asking the game whether the player is inside failed; never asked again.");
             }
         }
     }
@@ -274,6 +307,13 @@ void askCeilings() {
     constexpr float kDown = 9;
     float* const heights = reinterpret_cast<float*>(map + kCeilSize * kCeilSize);
     const bool trust = g_ceil.rightGround >= g_ceil.wrongGround;
+    // some ceilings no ray meets (a flat high up in a hotel). The game's rain map shows the building going on above them, so where
+    // the map has something high up and a ray straight up meets nothing at all, that place is inside.
+    const int lookAt = g_roofLookAt.load(std::memory_order_acquire);
+    const RoofLook* const roofs = lookAt < 0 ? nullptr : &g_roofLook[lookAt];
+    const float least = g_gameInside.load(std::memory_order_relaxed) == 1 ? 14.0f : 25.0f;     // trees and signs are lower
+    constexpr float kStraightUp = 250.0f;
+    static uint64_t mapLate = 0;                         // since when the map does not reach the places close by
     const int64_t mostTime = g_ceil.phase == 0 ? 220 : 150;
     const auto place = [](int x, int y) { return static_cast<size_t>(y & (kCeilSize - 1)) * kCeilSize + static_cast<size_t>(x & (kCeilSize - 1)); };
     const auto tagOf = [](int x, int y) { return ((static_cast<uint32_t>(x) & 0x7fffu) | (static_cast<uint32_t>(y) & 0x7fffu) << 15) << 2; };
@@ -281,6 +321,8 @@ void askCeilings() {
         const size_t at = place(x, y);
         if ((g_ceil.tag[at] & ~3u) != tagOf(x, y) || !(g_ceil.tag[at] & 3u) || (fine && (g_ceil.how[at] & 1u))
             || now - g_ceil.tick[at] >= (fine ? 45000u : 20000u)) return false;
+        float top;
+        if ((g_ceil.how[at] & 4u) && roofs && roofs->at(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f, &top)) return false;
         if (!(g_ceil.how[at] & 2u)) return std::abs(g_ceil.level[at] - feet) < 2.5f;
         return feet < g_ceil.level[at] + 1.5f && g_ceil.height[at] < feet + 2.3f && g_ceil.height[at] > feet - kDown;
     };
@@ -300,7 +342,15 @@ void askCeilings() {
         if ((wide && ((x | y) & 1)) || known(x, y, !wide)) continue;
         const float mx = static_cast<float>(x) + (wide ? 1.0f : 0.5f), my = static_cast<float>(y) + (wide ? 1.0f : 0.5f);
         float ground = feet;
-        bool found = false, failed = false, grounded = false;
+        bool found = false, failed = false, grounded = false, hidden = false, unsure = false;
+        float top;
+        if (far2 < 400) {                                // just loaded in: the map is there within a second
+            if (roofs && roofs->at(mx, my, &top)) mapLate = 0;
+            else {
+                if (!mapLate) mapLate = now;
+                if (now - mapLate < 1500) { --g_ceil.next; break; }
+            }
+        }
         if (trust) {
             const int down = cast(mx, my, feet + 2.3f, mx, my, feet - kDown);
             failed = down < 0;
@@ -341,6 +391,16 @@ void askCeilings() {
             }
             if ((sky.tag[b] & 3u) == 2u) { found = true; g_ceil.shut.fetch_add(1); }
         }
+        if (!found && !failed) {                         // open to the rays: what does the rain map say?
+            const Above above = roofs ? whatIsAbove(*roofs, mx, my, ground, least, kStraightUp - 10) : Above::notKnown;
+            unsure = above == Above::notKnown;
+            if (above == Above::high) {
+                const int up = cast(mx, my, ground + 2.3f, mx, my, ground + kStraightUp);
+                failed = up < 0;
+                hidden = up == 0;
+                if (hidden) { found = true; g_ceil.unseen.fetch_add(1); }
+            }
+        }
         if (failed) {
             g_ceil.state.store(2);
             logWarn("Ceilings: the game did not answer; never asked again.");
@@ -359,11 +419,11 @@ void askCeilings() {
                 continue;
             }
             const bool old = (g_ceil.tag[at] & ~3u) == tagOf(X, Y) && (g_ceil.tag[at] & 3u);
-            if (!believe(g_ceil.second[at], old, g_ceil.height[at], (g_ceil.tag[at] & 3u) == 2u, ground, found)) {
+            if (!believe(g_ceil.second[at], old, g_ceil.height[at], (g_ceil.tag[at] & 3u) >= 2u, ground, found)) {
                 g_ceil.doubted.fetch_add(1);
                 continue;                                // its time stays old, or its height another: asked again on the next round
             }
-            const uint32_t tag = tagOf(X, Y) | (found ? 2u : 1u);
+            const uint32_t tag = tagOf(X, Y) | (hidden ? 3u : found ? 2u : 1u);
             if ((g_ceil.tag[at] & ~3u) == (tag & ~3u) && (g_ceil.tag[at] & 3u)) {
                 if (g_ceil.tag[at] != tag) g_ceil.turned.fetch_add(1);
                 if (std::abs(g_ceil.height[at] - ground) > 0.4f) g_ceil.moved.fetch_add(1);
@@ -379,7 +439,7 @@ void askCeilings() {
             g_ceil.tag[at] = tag;
             g_ceil.level[at] = feet;
             g_ceil.tick[at] = now;
-            g_ceil.how[at] = static_cast<uint8_t>((wide ? 1u : 0u) | (grounded ? 2u : 0u));
+            g_ceil.how[at] = static_cast<uint8_t>((wide ? 1u : 0u) | (grounded ? 2u : 0u) | (unsure ? 4u : 0u));
         }
         (found ? g_ceil.covered : g_ceil.open).fetch_add(1);
         ++cells;

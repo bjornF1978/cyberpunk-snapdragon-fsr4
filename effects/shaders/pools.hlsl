@@ -235,7 +235,7 @@ float openHere(float2 w, float z, out float open)
 	open = (open * small + large * known) / max(small + known, 1e-4);
 	return saturate(small + known);
 }
-void keepOpen(float2 w, uint level, float open)      // before keepGround(): a place that was another's is cleared here
+void keepOpen(float2 w, uint level, float open, bool certain)     // before keepGround(): a place that was another's is cleared here. certain: inside, no matter what was
 {
 	const int2 c = int2(floor(w / placeSize(level)));
 	const uint word = placeWord(c, level), tag = placeTag(c);
@@ -247,8 +247,8 @@ void keepOpen(float2 w, uint level, float open)      // before keepGround(): a p
 	uint ago;
 	if (openWas(c, level, was, ago)) {
 		if (ago == 0) return;
-		open = open > was ? min(open, was + ago * 0.12) : max(open, was - ago / 640.0);
-	} else {                                          // new here: as the places of the other size remember it
+		open = open > was ? min(open, was + ago * 0.12) : max(open, was - ago * (certain ? 0.12 : 1 / 640.0));
+	} else if (!certain) {                            // new here: as the places of the other size remember it
 		float other;
 		if (openWas(int2(floor(w / placeSize(1 - level))), 1 - level, other, ago)) open = max(open, other);
 	}
@@ -318,6 +318,7 @@ void field(uint2 id : SV_DispatchThreadID)
 	const float known = groundHere(P.xy, z, g);
 	if (!fits && (known >= 0.5 ? abs(P.z - g.height) > 0.1 + 0.005 * z : !heightAt(P.xy, 1, height) || abs(P.z - height) > 0.1 + 0.005 * z)) return;     // or it was the ground before
 	const float now_ = fits && amount > 0 ? outsideAt(roof, ceilings, P).x : 0;
+	const bool certain = fits && amount > 0 && now_ <= 0 && (ceilCell(ceilings, int2(floor(P.xy))) == 3 || notInRain(roof, P.xy) > 0);
 	const float inside = fits && floors > 0 && z < 36 ? insideAt(roof, ceilings, P) : 0;
 	const bool small = z < kFine + 6 && looksHere(id, P, 0), large = z > kLargeFrom && looksHere(id, P, 1), largeOpen = large && amount > 0;
 	float open = 0;                                   // as remembered, else as the rays say now
@@ -327,8 +328,8 @@ void field(uint2 id : SV_DispatchThreadID)
 	}
 	if (open <= 0 && inside <= 0) {
 		if (fits && (small || largeOpen) && normalsIn[p].b > 0.9) {     // seen dry: water that comes later comes softly
-			if (small && amount > 0) keepOpen(P.xy, 0, now_);
-			if (largeOpen) keepOpen(P.xy, 1, now_);
+			if (small && amount > 0) keepOpen(P.xy, 0, now_, certain);
+			if (largeOpen) keepOpen(P.xy, 1, now_, certain);
 		}
 		fieldOut[id] = float4(0, 0, 1, 0);
 		return;
@@ -338,8 +339,8 @@ void field(uint2 id : SV_DispatchThreadID)
 	if (small || large || known < 0.99) {
 		Ground now;
 		const bool isGround = look(p, P, z, now) && (known < 0.5 || abs(P.z - g.height) < 0.1 + 0.005 * z);
-		if (isGround && largeOpen) keepOpen(P.xy, 1, now_);
-		if (isGround && small) { if (amount > 0) keepOpen(P.xy, 0, now_); keepGround(P.xy, 0, now); }
+		if (isGround && largeOpen) keepOpen(P.xy, 1, now_, certain);
+		if (isGround && small) { if (amount > 0) keepOpen(P.xy, 0, now_, certain); keepGround(P.xy, 0, now); }
 		if (isGround && large) keepGround(P.xy, 1, now);
 		if (known < 0.99 && !isGround) return;
 		if (known < 0.99) g = between(now, g, known);

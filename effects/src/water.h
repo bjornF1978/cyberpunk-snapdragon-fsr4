@@ -42,7 +42,7 @@ struct Ceilings {
     std::array<uint32_t, kCeilSize * kCeilSize> tag{};   // what the buffer holds: reading that memory back is slow
     std::array<float, kCeilSize * kCeilSize> height{};
     std::array<SecondLook, kCeilSize * kCeilSize> second{};
-    std::array<uint8_t, kCeilSize * kCeilSize> how{};    // 1 one answer for 2 x 2 m, from far away; 2 the ground was found
+    std::array<uint8_t, kCeilSize * kCeilSize> how{};    // 1 one answer for 2 x 2 m, from far away; 2 the ground was found; 4 open, but the rain map was not asked
     // can one see out from here? For every 2 x 2 m, and far away for every 4 x 4
     struct Sky {
         std::array<uint32_t, kCeilSize * kCeilSize / 4> tag{};     // the block's place + 1: out, 2: shut in
@@ -57,6 +57,7 @@ struct Ceilings {
     std::atomic<uint32_t> ground{0}, noGround{0}, ahead{0}, turned{0}, moved{0}, fell{0}, higher{0}, doubted{0};
     uint32_t goodWays = 0;                                          // the directions free at the last block: tried first
     uint64_t looked = 0;
+    std::atomic<uint32_t> unseen{0};                                // places with a roof on the rain map that no ray meets
     std::atomic<uint32_t> shut{0}, here{0};                         // here: bits 0-7 the free directions, 8-15 the height above, metres (255 none)
     size_t next = 0;
     int cx = INT32_MIN, cy = INT32_MIN;
@@ -66,6 +67,10 @@ struct Ceilings {
     std::atomic<uint32_t> microseconds{0}, frames{0};
 };
 Ceilings g_ceil;
+// the roof map as the processor sees it, renewed every 16 pictures; two, so that one is still while the other is written
+RoofLook g_roofLook[2];
+std::atomic<int> g_roofLookAt{-1};
+std::atomic<int> g_gameInside{-1};                       // what the game itself says of where the player is: 1 inside, 0 outside, -1 no answer
 std::atomic<float> g_lookX{1}, g_lookY{0};               // the camera's way along the ground
 struct Pools {
     std::mutex initMtx;
@@ -238,9 +243,9 @@ ID3D12Resource* ownBuffer(ID3D12Device* dev, uint64_t bytes, bool readback) {
 bool roofBuffer(ID3D12Device* dev) {
     std::lock_guard<std::mutex> lock(g_pool.initMtx);
     if (!g_pool.roof) g_pool.roof = ownBuffer(dev, kRoofBytes, false);
-    if (!g_pool.back) {                                  // its header, for the log
+    if (!g_pool.back) {                                  // for the processor (RoofLook) and the log
         void* p = nullptr;
-        g_pool.back = ownBuffer(dev, 128, true);
+        g_pool.back = ownBuffer(dev, kRoofBytes, true);
         if (g_pool.back && SUCCEEDED(g_pool.back->Map(0, nullptr, &p))) g_pool.backMap = static_cast<const uint32_t*>(p);
     }
     if (g_pool.roof && !g_pool.viewSet.load(std::memory_order_relaxed) && g_pool.view > 0) {

@@ -11,7 +11,7 @@
 #   test.ps1 rest                the game's waiting threads, against a copy of its way of handing out jobs; half a minute, nothing is shown
 #   test.ps1 between             the pictures in between, ours and AMD's, against the true ones; a few seconds, nothing is shown
 #   test.ps1 window, frames      only the ones named. "window" and "frames" cover the screen and move the mouse for a minute.
-param([ValidateSet('resolution', 'upscaler', 'scene', 'window', 'frames', 'faces', 'vistas', 'people', 'meter', 'menu', 'delay', 'queue', 'events', 'between', 'rest')][string[]]$Tests = @('resolution', 'upscaler', 'meter', 'menu'),
+param([ValidateSet('resolution', 'upscaler', 'scene', 'window', 'frames', 'faces', 'vistas', 'people', 'meter', 'menu', 'delay', 'queue', 'events', 'between', 'rest', 'roof')][string[]]$Tests = @('resolution', 'upscaler', 'meter', 'menu'),
 	[string]$Picture, [string]$Depth, [string]$Scene, [int]$Only = -1, [switch]$NoDelay, [switch]$Far, [switch]$EdgeOnly, [double]$Milliseconds = 22,
 	[string]$Game = 'C:\Program Files (x86)\Steam\steamapps\common\Cyberpunk 2077\bin\x64')
 . "$PSScriptRoot\compiler.ps1"

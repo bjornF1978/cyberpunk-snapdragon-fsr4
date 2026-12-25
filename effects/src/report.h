@@ -371,10 +371,11 @@ void snapshot(uint64_t dtMs) {
             int waysHere = 0;
             for (int k = 0; k < 8; ++k) waysHere += (here >> k) & 1u;
             std::snprintf(line, sizeof line,
-                "  CEILINGS %s: %u rays | places %u outside, %u not (%u of them high but shut in) | %.3f ms a frame on the game thread | above the player %u m (255: nothing), %d of 8 ways out",
+                "  CEILINGS %s: %u rays | places %u outside, %u not (%u of them high but shut in, %u with a roof no ray meets) | the game says %s | %.3f ms a frame on the game thread | above the player %u m (255: nothing), %d of 8 ways out",
                           g_ceil.state.load() == 1 ? "asked" : g_ceil.state.load() == 2 ? "not possible" : "not begun",
                               g_ceil.rays.exchange(0), g_ceil.open.exchange(0),
-                          g_ceil.covered.exchange(0), g_ceil.shut.exchange(0), g_ceil.microseconds.exchange(0) / 1000.0 / fr, here >> 8, waysHere);
+                          g_ceil.covered.exchange(0), g_ceil.shut.exchange(0), g_ceil.unseen.exchange(0),
+                              g_gameInside.load() == 1 ? "inside" : g_gameInside.load() == 0 ? "outside" : "nothing", g_ceil.microseconds.exchange(0) / 1000.0 / fr, here >> 8, waysHere);
             logInfo(line);
             std::snprintf(line, sizeof line,
                 "  GROUND found at %u places, not at %u; under the player right %u times, wrong %u"

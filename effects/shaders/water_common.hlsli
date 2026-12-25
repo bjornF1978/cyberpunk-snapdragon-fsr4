@@ -29,7 +29,7 @@ uint roofWord(int2 cell) { return 64 + (uint(cell.y & (kRoofSize - 1)) * kRoofSi
 // the player's part of the city lies under a building 319 m up: no rain there, but outside to the eye. So outside is
 // "no ceiling within kCeiling metres". Where the highest thing is further up, the plugin has asked the game itself, by
 // rays straight up (one for every square metre): a word each, 2 bits what it found (1 open, 2 a ceiling), 15 bits of each
-// of the cell's numbers.
+// of the cell's numbers. 3: inside for certain, the rain map has a roof high above that no ray meets.
 #define kCeilSize 128
 #define kCeiling 14.0
 uint ceilCell(ByteAddressBuffer ceilings, int2 cell)
@@ -113,7 +113,7 @@ float insideAt(ByteAddressBuffer roof, ByteAddressBuffer ceilings, float3 world)
 		const int2 o = int2(k & 1, k >> 1);
 		const uint c = ceilCell(ceilings, i + o);
 		const float w = (o.x ? f.x : 1 - f.x) * (o.y ? f.y : 1 - f.y);
-		shut += c == 2 ? w : 0;
+		shut += c >= 2 ? w : 0;
 		known += c != 0 ? w : 0;
 	}
 	const float asked = known > 0.01 ? shut / known : 0;

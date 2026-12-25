@@ -211,14 +211,17 @@ int pudRun(ID3D12GraphicsCommandList* cl) {
         if (all != of) g_rainShare.store(static_cast<float>(has - had) / static_cast<float>(all - of), std::memory_order_relaxed);
         had = has;
         of = all;
+        const int next = g_roofLookAt.load(std::memory_order_relaxed) == 0 ? 1 : 0;
+        g_roofLook[next].take(g_pool.backMap);
+        g_roofLookAt.store(next, std::memory_order_release);
     }
-    if (g_pool.back && g_pool.roof && k % 16 == 10) {    // the roof map's header, also for the log
+    if (g_pool.back && g_pool.roof && k % 16 == 10) {    // the roof map, for the processor and the log
         D3D12_RESOURCE_BARRIER cb2{};
         cb2.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         cb2.Transition = {g_pool.roof, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
             D3D12_RESOURCE_STATE_COPY_SOURCE};
         cl->ResourceBarrier(1, &cb2);
-        cl->CopyBufferRegion(g_pool.back, 0, g_pool.roof, 0, 64);
+        cl->CopyBufferRegion(g_pool.back, 0, g_pool.roof, 0, kRoofBytes);
         std::swap(cb2.Transition.StateBefore, cb2.Transition.StateAfter);
         cl->ResourceBarrier(1, &cb2);
         g_pool.backAt.fetch_add(1, std::memory_order_relaxed);

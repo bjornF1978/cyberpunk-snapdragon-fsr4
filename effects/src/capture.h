@@ -158,6 +158,13 @@ uint32_t onCapAfter(void* user, const rg_node_info* info) {
         uint32_t size = 0;
         const uint64_t n = g_host->engine_block(RG_ENGINE_CB12, cb.data(), static_cast<uint32_t>(cb.size()), &size);
         if (n && size) writeFile(dir + L"\\cb12.bin", cb.data(), std::min<size_t>(size, cb.size()));
+        // what the water knows of roofs: the rain map as copied, and the answers of the rays (what was found, then the ground's height)
+        const int look = g_roofLookAt.load(std::memory_order_acquire);
+        if (look >= 0) writeFile(dir + L"\\roof.bin", g_roofLook[look].words.data(), g_roofLook[look].words.size() * 4);
+        std::vector<uint32_t> rays(g_ceil.tag.begin(), g_ceil.tag.end());
+        rays.resize(rays.size() * 2);
+        std::memcpy(rays.data() + g_ceil.tag.size(), g_ceil.height.data(), g_ceil.height.size() * 4);
+        writeFile(dir + L"\\ceil.bin", rays.data(), rays.size() * 4);
         // the fog's and the clouds' constants (the sun's direction, the shadow cascades), for contact shadows
         const struct { uint32_t which; const wchar_t* file; } blocks[] = {
             {RG_ENGINE_FOG_B6, L"\\fog_b6.bin"}, {RG_ENGINE_CLOUD_BAKE_B6, L"\\cloud_bake_b6.bin"}, {RG_ENGINE_CLOUD_WORLD_B6, L"\\cloud_world_b6.bin"}};
