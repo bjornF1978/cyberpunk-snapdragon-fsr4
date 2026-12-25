@@ -11,6 +11,9 @@ written with [Claude Code](https://claude.com/claude-code); I had the ideas, pla
 for anyone who wants to try it, help, or take the code for something of their own. It is a hobby project, made and tested on
 one computer: no promises.
 
+It stands on the work of others, above all [vela](https://github.com/zrprod9-cmyk/vela) and
+[fsr4vk](https://github.com/dvj5411/fsr4vk): see [Thanks](#thanks).
+
 The mod's files and folders are called `npu-fsr4`. It takes the place of the game's `libxess.dll`. When the game asks for Intel's
 XeSS, it gets a picture made by FSR 4. If anything goes wrong, the game's own XeSS takes over again.
 
@@ -288,6 +291,27 @@ The networks are ordinary ONNX files. The first start compiles them for the comp
 | `effects` | the graphics effects; `effects/src/main.cpp` says what is where |
 | `installer`, `package.ps1` | the finished packages |
 
+## Thanks
+
+This would not exist without:
+
+- [vela](https://github.com/zrprod9-cmyk/vela), which ran FSR 4 on the NPU of a Snapdragon before this did, in Cyberpunk 2077 too, and
+  describes the network layer by layer. The networks here are put together with its code.
+- [fsr4vk](https://github.com/dvj5411/fsr4vk), which took AMD's shaders and the network's numbers out of FSR 4.1.1 and showed in which
+  order everything is done.
+- AMD, for FSR 4 itself.
+
+And for the extras:
+
+- [YaNR](https://github.com/koth/YaNR), whose network makes the lifelike skin and light. It was trained to imitate the network in
+  NVIDIA's DLSS 5, by way of [OpenDLSS-NR](https://github.com/maanHimself/OpenDLSS-NR). Its maker says that it holds none of NVIDIA's
+  weights and may be passed on.
+- [HyPER-GAN](https://github.com/stefanos50/HyPER-GAN) by Stefanos Pasios, for the photo look.
+- [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) by Xintao Wang, for sharper faces.
+- YuNet by Shiqi Yu, from [OpenCV's collection](https://github.com/opencv/opencv_zoo), which finds the faces.
+- [RED4ext](https://github.com/wopss/RED4ext) and REDGraph, which let the effects into the game.
+- [ONNX Runtime](https://github.com/microsoft/onnxruntime) by Microsoft and Qualcomm's QNN, which run it all on the NPU.
+
 ## Licenses
 
 The texts are in `licenses`. AMD, Intel, Qualcomm and CD PROJEKT have nothing to do with this project.
@@ -297,7 +321,7 @@ The texts are in `licenses`. AMD, Intel, Qualcomm and CD PROJEKT have nothing to
 | The shaders of FSR 4.1.1 and the numbers in the networks | AMD, taken from its own DLL by [fsr4vk](https://github.com/dvj5411/fsr4vk), converted and changed here | MIT |
 | How the networks in `models` are put together, and `tools/make_models.py` | built with code from [vela](https://github.com/zrprod9-cmyk/vela) | GPL-3.0 |
 | `find.onnx` | YuNet, OpenCV | MIT |
-| `cnn_*.onnx` | YaNR's own student network, rewritten for the NPU | YaNR has no license file, but says that these weights may be redistributed |
+| `cnn_*.onnx` | [YaNR](https://github.com/koth/YaNR)'s own student network, trained to imitate DLSS 5's, rewritten for the NPU | YaNR has no license file, but says that these weights may be redistributed |
 | `vistas_0.onnx` | [HyPER-GAN](https://github.com/stefanos50/HyPER-GAN), Stefanos Pasios, trained on Mapillary Vistas | MIT |
 | `sharp_0.onnx` | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN), Xintao Wang | BSD-3 |
 | `third_party` | Intel, Microsoft, AMD, REDGraph and RED4ext contributors | MIT |
