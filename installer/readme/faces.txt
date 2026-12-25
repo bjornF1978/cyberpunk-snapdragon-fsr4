@@ -1,0 +1,15 @@
+npu-fsr4 {VERSION}: faces and photo look
+========================================
+The networks for lifelike and sharper faces, livelier eyes and the photo look. The same files are for Snapdragon X2 and X1.
+
+1. Install the base package npu-fsr4 first.
+2. Unpack this zip, close the game, double-click Install.cmd.
+3. In the game: the End key, then Improved NPC faces, or Photo look under General scene effects.
+
+They run on the NPU beside FSR 4. If the menu says "NPU load: too high", choose lighter settings. On X1 they have not been
+tried on a real computer yet.
+
+REMOVE: close the game, double-click Uninstall.cmd.
+
+LICENSES (texts in files\bin\x64\npu-fsr4\licenses): YuNet, MIT (find.onnx); HyPER-GAN, MIT (vistas_0.onnx);
+Real-ESRGAN, BSD-3 (sharp_0.onnx); YaNR's CNN (cnn_*.onnx), whose author allows its weights to be passed on.

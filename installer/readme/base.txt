@@ -1,0 +1,28 @@
+npu-fsr4 {VERSION}: FSR 4 for Cyberpunk 2077 on Snapdragon X2
+==============================================================
+AMD FSR 4 on the NPU of a Snapdragon X2 computer, instead of on the graphics card. This is the base package. Two more are
+optional: "faces" (lifelike faces and the photo look) and "effects" (more FPS, puddles, glossier floors).
+
+YOU NEED
+- a Snapdragon X2 computer with Windows 11. FSR 4 also runs on X1 Elite, whose graphics card is much slower.
+- Cyberpunk 2077 version 2.x (made for 2.51)
+- Microsoft Visual C++ Redistributable for ARM64: https://aka.ms/vs/17/release/vc_redist.arm64.exe
+
+INSTALL
+1. Unpack the WHOLE zip to an ordinary folder.
+2. Close the game and double-click Install.cmd. If Windows warns: More info, Run anyway. If it may not write in the game's
+   folder: right-click, Run as administrator.
+3. Start the game and choose XeSS as upscaler in the graphics settings. The game believes it is XeSS, but it is FSR 4.
+4. Load a save. The first time the NPU gets ready, which takes a while; the game's usual picture is shown until then.
+5. The End key opens the menu, the arrow keys choose and change. It says whether FSR 4 runs.
+
+If something goes wrong the game's own XeSS is shown instead. Another mod that replaces libxess.dll (OptiScaler) gets in the way.
+
+REPORT A PROBLEM with log.txt and helper_log.txt from bin\x64\npu-fsr4 in the game's folder. Paths in them may hold your
+Windows user name.
+
+REMOVE: close the game, double-click Uninstall.cmd. The game's own libxess.dll comes back.
+
+LICENSE: GPL-3.0 with an exception, see LICENSE and LICENSE-EXCEPTION.md. What others made: files\bin\x64\npu-fsr4\licenses,
+and README.md. The networks were put together with code from vela (GPL-3.0): the
+program that makes them is in source. AMD, Intel, Qualcomm and CD PROJEKT have nothing to do with this.

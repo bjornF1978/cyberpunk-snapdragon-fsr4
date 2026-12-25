@@ -1,0 +1,15 @@
+# made by the build
+/build/
+/bin/
+/dist/
+__pycache__/
+
+# fetched, see README.md
+/third_party/RED4ext.SDK/
+
+# Qualcomm's files may be passed on only inside a finished package; the others in runtime come with them
+/runtime/
+
+# bigger than GitHub takes, or made for one NPU only: they are in the "faces" package
+/models/faces/
+/models/faces-x2/

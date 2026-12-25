@@ -1,0 +1,24 @@
+npu-fsr4 {VERSION}: graphics effects
+====================================
+Performance tweaks (game effects every other picture, coarse shading where it hardly shows), extra
+puddles with sharp reflections, glossier floors, and colours that leave people's faces alone. All of it on the graphics card.
+
+YOU NEED
+- The base package npu-fsr4 of the same version. Its menu is where the effects are chosen.
+- REDGraph 0.7.4, which its makers want everyone to download for themselves.
+- RED4ext comes with this package. If you have it already, yours is left alone.
+
+INSTALL
+1. Install the base package.
+2. Unpack this zip, and put REDGraph-0.7.4.zip beside Install.cmd, as it is.
+3. Close the game and double-click Install.cmd. It puts RED4ext, REDGraph and the effects in place, and says so if something
+   is missing. It also turns on GpuTiming in REDGraph.ini, which the figures in the menu need.
+4. In the game: the End key, then General scene effects, Water puddle effects or Performance tweaks (off from the start).
+
+"Less detail near you" needs variable-rate shading (tier 2) of the graphics card. Without it the menu says it is not possible.
+Made for game version 2.51 only: after a game update RED4ext does not load the plugin until there is a new version.
+The log is red4ext\logs\npu-fsr4-effects-*.log.
+
+REMOVE: close the game, double-click Uninstall.cmd. RED4ext and REDGraph stay, as other mods may use them.
+
+LICENSES: RED4ext is MIT, see RED4ext\red4ext\LICENSE.txt.
