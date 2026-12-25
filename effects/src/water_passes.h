@@ -205,7 +205,14 @@ int pudRun(ID3D12GraphicsCommandList* cl) {
     ub[0].UAV.pResource = col;
     ub[1].UAV.pResource = sure;
     cl->ResourceBarrier(2, ub);
-    if (g_pool.back && g_pool.roof && k % 100 == 50) {   // for the log, the roof map's header
+    if (g_pool.backMap && k % 16 == 6 && g_pool.backAt.load(std::memory_order_relaxed)) {     // what was copied 12 pictures ago is here by now
+        static uint32_t had = 0, of = 0;                 // this thread of the work only
+        const uint32_t has = g_pool.backMap[10], all = g_pool.backMap[11];
+        if (all != of) g_rainShare.store(static_cast<float>(has - had) / static_cast<float>(all - of), std::memory_order_relaxed);
+        had = has;
+        of = all;
+    }
+    if (g_pool.back && g_pool.roof && k % 16 == 10) {    // the roof map's header, also for the log
         D3D12_RESOURCE_BARRIER cb2{};
         cb2.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         cb2.Transition = {g_pool.roof, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,

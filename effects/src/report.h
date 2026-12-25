@@ -389,8 +389,8 @@ void snapshot(uint64_t dtMs) {
                 float f[16];
                 std::memcpy(f, b, sizeof f);
                 std::snprintf(line, sizeof line,
-                    "  ROOF MAP from %.2f %.2f, known %u, the game's %ux%u, copy %u | area %.5f %.5f %.3f %.3f | fits the player's height as it is %u, turned %u | highest at the camera %.2f m (or minus that)",
-                              f[0], f[1], b[3], b[12], b[13], b[15], f[4], f[5], f[6], f[7], b[8], b[9], f[14]);
+                    "  ROOF MAP from %.2f %.2f, known %u, the game's %ux%u, copy %u | area %.5f %.5f %.3f %.3f | fits the player's height as it is %u, turned %u | highest at the camera %.2f m (or minus that) | it has something in %.1f %% of the places, water %.2f",
+                              f[0], f[1], b[3], b[12], b[13], b[15], f[4], f[5], f[6], f[7], b[8], b[9], f[14], g_rainShare.load() * 100, g_poolShare.load());
                 logInfo(line);
             }
         }

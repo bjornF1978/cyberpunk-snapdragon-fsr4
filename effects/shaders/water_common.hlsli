@@ -65,10 +65,25 @@ float noCeiling(ByteAddressBuffer ceilings, float2 world)
 	return known > 0.01 ? open / known : 0;
 }
 
+// 1 = the roof map reaches here, but has nothing at all within 5 m, not even the ground. Out in the city it always has the
+// ground; in rooms the game keeps apart from it (a hotel, a flat high up) it is empty. Some of their ceilings the rays do not
+// find, and there water lay on the bedroom's floor.
+float notInRain(ByteAddressBuffer roof, float2 world)
+{
+	const float2 at = (world - asfloat(roof.Load2(0))) / kRoofCell;
+	if (roof.Load(12) == 0 || any(at < 20) || any(at >= kRoofSize - 20)) return 0;
+	const int2 c = int2(floor(world / kRoofCell));
+	static const int2 around[13] = {int2(0, 0), int2(5, 2), int2(-2, 5), int2(-5, -2), int2(2, -5), int2(19, 0), int2(13, 13), int2(0, 19), int2(-13, 13),
+		int2(-19, 0), int2(-13, -13), int2(0, -19), int2(13, -13)};
+	[loop] for (int k = 0; k < 13; ++k) if (abs(asfloat(roof.Load(roofWord(c + around[k])))) < -kNoRoofMap - 1) return 0;
+	return 1;
+}
+
 // x: 1 = outside, 0 = under a ceiling or not known; y: 1 = the rain falls here
 float2 outsideAt(ByteAddressBuffer roof, ByteAddressBuffer ceilings, float3 world)
 {
-	const float free = noCeiling(ceilings, world.xy);
+	float free = noCeiling(ceilings, world.xy);
+	if (free > 0) free *= 1 - notInRain(roof, world.xy);
 	const float2 at = (world.xy - asfloat(roof.Load2(0))) / kRoofCell - 0.5;
 	if (roof.Load(12) == 0 || any(at < 0) || any(at >= kRoofSize - 1)) return float2(free, 0);
 	const uint2 votes = roof.Load2(32);

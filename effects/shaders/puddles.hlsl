@@ -12,6 +12,8 @@
 // point by itself every other one along the edge was a mirror and the next one not, sparks of light that changed in each picture.
 // Where the game has no reflection (how sure: 0) its colour is whatever lay in that memory, so each colour counts as much as
 // it is sure. Without that, coloured squares came in the water with Screen Space Reflections on Ultra.
+// A smooth floor inside is no water: with the same sharp picture marble and lacquer became mirrors. There it is softer, and
+// half of it stays the game's own.
 #include "water_common.hlsli"
 #define RS "RootConstants(num32BitConstants=36, b0), DescriptorTable(SRV(t0, numDescriptors=6), UAV(u0, numDescriptors=2), SRV(t8)), SRV(t6), SRV(t7), " \
 	"StaticSampler(s0, filter=FILTER_MIN_MAG_MIP_LINEAR, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP, addressW=TEXTURE_ADDRESS_CLAMP)"
@@ -188,7 +190,9 @@ void main(uint2 id : SV_DispatchThreadID)
 
 	float2 s0, lastPx;
 	const float2 hitPx = march(P, N, R, still, false, s0, lastPx);
-	const float wetness = rough < kWet ? 0.75 + 0.25 * (1 - rough / kWet) : 0.75 * smoothstep(kDry, kWet, rough);
+	// a floor inside, not water that lies there (hardly any roughness): 0..1
+	const float indoors = max(insideAt(roof, ceilings, Pw), notInRain(roof, Pw.xy)) * lerp(0.5, 1, smoothstep(0.04, 0.12, rough)) * (1 - saturate(maskTex[id].x * 2));
+	const float wetness = (rough < kWet ? 0.75 + 0.25 * (1 - rough / kWet) : 0.75 * smoothstep(kDry, kWet, rough)) * (1 - 0.5 * indoors);
 	if (hitPx.x < 0) {                                // nothing found: the blurred surroundings
 		const float w = saturate(wetness * strength * 0.6) * puddle;
 		const float4 both = over(games, softScene(lastPx * invSize, float2(0.06, 0.08)), w);
@@ -202,7 +206,7 @@ void main(uint2 id : SV_DispatchThreadID)
 	const float2 then = uv + motionTex[int2(hitPx)].xy;
 	if (any(then < 0) || any(then > 1)) return;
 	// rougher ground: softer, wider the further the hit is from the puddle
-	const float soft = saturate((rough - 0.1) / (kDry - 0.1));
+	const float soft = max(saturate((rough - 0.1) / (kDry - 0.1)), 0.3 * indoors);
 	const float spread = min(soft * length(hitPx - s0) * 0.3, 24) * invSize.x;
 	float3 colour = sceneThen.SampleLevel(linearClamp, then, 0).rgb;
 	if (spread > 0.5 * invSize.x) {
@@ -211,6 +215,11 @@ void main(uint2 id : SV_DispatchThreadID)
 		                               sceneThen.SampleLevel(linearClamp, then + e * float2(-1, 1), 0).rgb +
 		                               sceneThen.SampleLevel(linearClamp, then + e * float2(1, -1), 0).rgb +
 		                               sceneThen.SampleLevel(linearClamp, then + e * float2(-1, -1), 0).rgb);
+		if (indoors > 0) {                   // five points alone showed as five pictures of a blind or a lamp
+			float3 between = 0;
+			[unroll] for (int k = 0; k < 8; ++k) between += 0.125 * sceneThen.SampleLevel(linearClamp, then + e * float2(cos(0.7854 * k + 0.39), sin(0.7854 * k + 0.39)) * (k & 1 ? 0.55 : 0.9), 0).rgb;
+			colour = lerp(colour, between, 0.62 * saturate(indoors * 4));
+		}
 	}
 	const float2 edge = min(uv, 1 - uv) / 0.25;
 	float fade = saturate(min(edge.x, edge.y)) * saturate(R.z * 4 + 1);   // at the picture's edges, and rays coming back at us
@@ -286,7 +295,7 @@ void floorBlend(uint2 id : SV_DispatchThreadID)           // t3: what floorTrace
 	}
 	if (all_ <= 0) return;
 	const float sure = sum.a / all_;
-	const float w = saturate(sure * strength * 0.75 * (1 - 0.5 * t));
+	const float w = saturate(sure * strength * 0.5 * (1 - 0.5 * t));
 	const uint2 o = uint2(clamp((float2(id) + 0.5) * ssrSize * invSize, 0, ssrSize - 1));
 	const float much = saturate(floor_.y * 2);        // over from the game's own where the glossier floor begins
 	const float4 was = gamesAt(o);

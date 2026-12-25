@@ -45,6 +45,11 @@ void roof(uint2 id : SV_DispatchThreadID)
 		if (abs(height - centre.z) < 2.5) roofOut.InterlockedAdd(32, 1, was);
 		if (abs(-height - centre.z) < 2.5) roofOut.InterlockedAdd(36, 1, was);
 	}
+	if (all((id & 7) == 4)) {                         // how much of it has anything at all, added up over the copies
+		uint was;
+		if (height != kNoRoofMap) roofOut.InterlockedAdd(40, 1, was);
+		roofOut.InterlockedAdd(44, 1, was);
+	}
 	if (all(id == kRoofSize / 2)) roofOut.Store(56, asuint(height));     // for the log: above the camera
 	if (all(id == 0)) {
 		roofOut.Store4(0, uint4(asuint(origin), asuint(kRoofCell), 1));
@@ -346,13 +351,13 @@ void field(uint2 id : SV_DispatchThreadID)
 	if (inside > open) {
 		const float dull = lerp(g.rough, g.round, 0.6);
 		const float worn = smoothstep(0.3, 0.7, 0.65 * noise2(P.xy / 1.7, 31) + 0.35 * noise2(P.xy / 0.7, 32));
-		const float less = 0.40 - 0.14 * worn;
+		const float less = 0.27 - 0.09 * worn;           // it was half as much again, and looked too polished
 		// each bump of a pattern (chequer plate, tiles' joints) catches the lamps by itself: the smoother, the more it
 		// glitters. So a floor gets no smoother than its bumps lean, and one with a real pattern (slope 0.007 and up; even
 		// concrete has 0.0001-0.0005) stays the game's: half of it polished was patches of mirror between the bumps. And one
 		// that is wet or polished in patches already, points of every kind beside each other, stays the game's: smoothing the
 		// dull ones between the wet ones made sparks of them.
-		const float to = max(dull * (1 - less), 0.28);
+		const float to = max(dull * (1 - less), 0.30);
 		const float even = pow(to * to * to * to + 2.0 * max(g.slope - 0.0004, 0), 0.25);
 		const float patchy = sqrt(max(g.square - g.rough * g.rough, 0));
 		const float w = smoothstep(0.86, 0.60, dull) * smoothstep(0.22, 0.36, min(g.rough, g.round)) * smoothstep(0.17, 0.08, patchy) * smoothstep(0.004, 0.0012, g.slope) * g.flat *

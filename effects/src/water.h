@@ -23,6 +23,8 @@ std::atomic<uint32_t> g_poolMost{2};    // 0 little, 1 medium, 2 a lot
 std::atomic<uint32_t> g_poolsOn{0}, g_ripplesOn{0};
 std::atomic<float> g_rainNow{0}, g_rainMoist{0}, g_rainPools{0}, g_feet{0}, g_ground{-1e9f}, g_playerX{0}, g_playerY{0};
 std::atomic<uint32_t> g_rainKnown{0};                  // bit 0 intensity, 1 moisture, 2 puddles
+std::atomic<float> g_rainShare{-1};                    // how much of the roof map round the camera has anything in it, 0..1; less than 0: not known
+std::atomic<float> g_poolShare{1};                     // how much of the water there is for that reason, 0..1
 std::atomic<uint64_t> g_feetTick{0};
 std::atomic<uint64_t> g_groundTick{0};
 // the height of the ground under the player (askCeilings), or without rays the player's own
@@ -337,9 +339,24 @@ bool poolSetup(ID3D12Device* dev) {
     return true;
 }
 
+// In rooms the game keeps apart from the city its rain map is empty: no water there, also further off than the shader's own look
+// (notInRain) goes. It dries up and comes back in a second.
+float poolShare() {
+    static float share = 1;                              // this thread of the work only
+    static bool dry = false;
+    static uint64_t last = GetTickCount64();
+    const uint64_t now = GetTickCount64();
+    const float known = g_rainShare.load(std::memory_order_relaxed), step = std::min(static_cast<float>(now - last) / 1000.0f, 0.2f);
+    last = now;
+    dry = known >= 0 && known < (dry ? 0.03f : 0.015f);
+    share = std::clamp(share + (dry ? -step : step), 0.0f, 1.0f);
+    g_poolShare.store(share, std::memory_order_relaxed);
+    return share;
+}
+
 // The mask, after the game's own rain step (also when it does not rain): where water lies.
 int poolMask(ID3D12GraphicsCommandList* cl) {
-    const float amount = poolAmount();
+    const float amount = poolAmount() * poolShare();
     const uint32_t floors = g_floors.load(std::memory_order_acquire);
     if ((amount < 0.02f && !floors) || !g_pool.copies.load(std::memory_order_acquire)) return 1;
     if (GetTickCount64() - g_feetTick.load(std::memory_order_acquire) > 2000) return 2;

@@ -95,7 +95,7 @@ void capSave(CapPoint* cp, std::vector<AoCapOut> outs, std::wstring dir) {
 
 uint32_t onCapAfter(void* user, const rg_node_info* info) {
     auto* cp = static_cast<CapPoint*>(user);
-    if (!cp || cp->state.load(std::memory_order_acquire) != 1 || !info || !info->cmdlist || !g_host) return 0;
+    if (!cp || cp->state.load(std::memory_order_acquire) != 1 || !info || !info->cmdlist || !g_host || info->view != 0) return 0;     // not a small picture beside the main one
     int expect = 1;
     if (!cp->state.compare_exchange_strong(expect, 2, std::memory_order_acq_rel)) return 0;
     auto* cl = static_cast<ID3D12GraphicsCommandList*>(info->cmdlist);
