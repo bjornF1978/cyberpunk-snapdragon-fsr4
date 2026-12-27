@@ -82,26 +82,92 @@ uint32_t onGbufferEnd(void*, const rg_node_info* info) {
     return RG_PASS_TOUCHED_STATE;
 }
 
-int pudRun(ID3D12GraphicsCommandList* cl) {
-    auto* dev = static_cast<ID3D12Device*>(g_host->device());
-    if (!dev || !pudSetup(dev) || !roofBuffer(dev)) return 8;
+// The game's camera, and what else puddles.hlsl's steps are told; false: no camera now.
+bool pudConstants(const D3D12_RESOURCE_DESC& dd, float (&c)[36]) {
+    float cb[700] = {};
+    uint32_t cbSize = 0;
+    if (!g_host->engine_block(RG_ENGINE_CB12, cb, sizeof cb, &cbSize) || cbSize < 432) return false;
+    const float px = cb[208 / 4], py = cb[228 / 4], nearZ = cb[424 / 4];
+    if (!(px > 0.2f && px < 20.0f && py > 0.2f && py < 40.0f && nearZ > 0.001f && nearZ < 1.0f)) return false;
+    static uint32_t picture = 0;                         // this thread of the work only
+    const bool roofReady = g_pool.copies.load(std::memory_order_acquire) > 0;
+    const float w = static_cast<float>(dd.Width), h = static_cast<float>(dd.Height);
+    const float first[14] = {w, h, 1.0f / w, 1.0f / h, px, py, cb[240 / 4], cb[244 / 4], nearZ, kWeaponZ, kPuddleMaxDist, 1.0f, w, h};
+    std::copy(first, first + 14, c);
+    cameraAxes(cb, c + 16);
+    c[28] = roofReady && g_puddlesOn.load(std::memory_order_relaxed) && g_ripplesOn.load(std::memory_order_relaxed) ? 1.0f : 0.0f;
+    c[29] = std::clamp(g_rainNow.load(std::memory_order_relaxed), 0.0f, 1.0f);
+    c[30] = static_cast<float>(static_cast<double>(GetTickCount64() % 1300000ULL) / 1000.0);
+    c[31] = roofReady && poolAmount() > 0 ? 1.0f : 0.0f;
+    c[32] = g_floors.load(std::memory_order_relaxed) ? kFloorRough : 0.0f;
+    c[33] = roofReady ? g_pud.rest.inside : 0.0f;
+    c[34] = g_pud.rest.awake;
+    c[35] = static_cast<float>(++picture & 0xffffffu);
+    return true;
+}
+
+void pudSrv(ID3D12Device* dev, const rg_descriptors& ds, uint32_t i, ID3D12Resource* r, DXGI_FORMAT f) {
+    D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+    sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    sv.Texture2D.MipLevels = 1;
+    sv.Format = f;
+    dev->CreateShaderResourceView(r, &sv, {static_cast<SIZE_T>(ds.cpu + uint64_t(i) * ds.increment)});
+}
+void pudUav(ID3D12Device* dev, const rg_descriptors& ds, uint32_t i, ID3D12Resource* r, DXGI_FORMAT f) {
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uv{};
+    uv.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+    uv.Format = f;
+    dev->CreateUnorderedAccessView(r, nullptr, &uv, {static_cast<SIZE_T>(ds.cpu + uint64_t(i) * ds.increment)});
+}
+constexpr uint32_t kPudViews = 9;                        // of one step: six textures read, two written, the mask
+
+void pudBind(ID3D12GraphicsCommandList* cl, const rg_descriptors& ds, const float (&consts)[36]) {
+    cl->SetComputeRootSignature(g_pud.rs);
+    cl->SetComputeRoot32BitConstants(0, 36, consts, 0);
+    cl->SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE{ds.gpu});
+    cl->SetComputeRootShaderResourceView(2, g_pool.roof->GetGPUVirtualAddress());
+    cl->SetComputeRootShaderResourceView(3, g_ceil.buf->GetGPUVirtualAddress());
+    cl->SetComputeRootUnorderedAccessView(4, g_pud.seen->GetGPUVirtualAddress());
+}
+
+// Is there open ground in the picture? The answer is read a few pictures later.
+int pudLook(ID3D12GraphicsCommandList* cl, ID3D12Device* dev, ID3D12Resource* depth, ID3D12Resource* nrm, const float (&consts)[36]) {
+    if (!g_host->flow_transition(g_pud.flowDepth, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) ||
+        !g_host->flow_transition(g_pud.flowNormals, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) return 6;
+    rg_descriptors ds{};
+    if (!g_host->gpu_descriptors(kPudViews, &ds) || ds.count < kPudViews) return 7;
+    const D3D12_RESOURCE_DESC dd = depth->GetDesc();
+    pudSrv(dev, ds, 0, depth, typedOf(dd.Format));
+    pudSrv(dev, ds, 1, nrm, typedOf(nrm->GetDesc().Format));
+    for (uint32_t i : {2u, 3u, 4u, 5u, 8u}) pudSrv(dev, ds, i, nullptr, DXGI_FORMAT_R8G8B8A8_UNORM);     // not used by this step
+    for (uint32_t i : {6u, 7u}) pudUav(dev, ds, i, nullptr, DXGI_FORMAT_R8G8B8A8_UNORM);
+    timerBegin(g_lookTime, cl);
+    pudBind(cl, ds, consts);
+    cl->SetPipelineState(g_pud.look);
+    cl->Dispatch(static_cast<UINT>((dd.Width + 63) / 64), (dd.Height + 63) / 64, 1);
+    D3D12_RESOURCE_BARRIER b{};
+    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    b.Transition = {g_pud.seen, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE};
+    cl->ResourceBarrier(1, &b);
+    cl->CopyBufferRegion(g_pud.seenBack, 0, g_pud.seen, 0, 8);
+    std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
+    cl->ResourceBarrier(1, &b);
+    timerEnd(g_lookTime, cl);
+    return 0;
+}
+
+// The puddles' reflections and the glossier floors', whichever is wanted now, written over the game's.
+int pudMirror(ID3D12GraphicsCommandList* cl, ID3D12Device* dev, ID3D12Resource* depth, ID3D12Resource* nrm, float (&consts)[36], bool pud, bool floors) {
     if (!g_pud.scene.res || GetTickCount64() - g_pud.sceneTick > 100) return 4;
     uint32_t gid = 0;
-    auto* depth = static_cast<ID3D12Resource*>(g_host->flow_texture(g_pud.flowDepth, &gid));
-    auto* nrm = static_cast<ID3D12Resource*>(g_host->flow_texture(g_pud.flowNormals, &gid));
     auto* vel = static_cast<ID3D12Resource*>(g_host->flow_texture(g_pud.flowVel, &gid));
     auto* col = static_cast<ID3D12Resource*>(g_host->flow_texture(g_pud.flowCol, &gid));
     auto* sure = static_cast<ID3D12Resource*>(g_host->flow_texture(g_pud.flowSure, &gid));
-    if (!depth || !nrm || !vel || !col || !sure) return 1;
+    if (!vel || !col || !sure) return 1;
     const D3D12_RESOURCE_DESC dd = depth->GetDesc(), nd = nrm->GetDesc(), vd = vel->GetDesc(), cd = col->GetDesc(), sd = sure->GetDesc();
     if (!(cd.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) || !(sd.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)) return 2;
-    float cb[700] = {};
-    uint32_t cbSize = 0;
-    if (!g_host->engine_block(RG_ENGINE_CB12, cb, sizeof cb, &cbSize) || cbSize < 432) return 3;
-    const float px = cb[208 / 4], py = cb[228 / 4], jx = cb[240 / 4], jy = cb[244 / 4], nearZ = cb[424 / 4];
-    if (!(px > 0.2f && px < 20.0f && py > 0.2f && py < 40.0f && nearZ > 0.001f && nearZ < 1.0f)) return 3;
     if (!pudCopyOf(dev, g_pud.colCopy, cd) || !pudCopyOf(dev, g_pud.sureCopy, sd)) return 5;
-    const uint32_t pud = g_puddlesOn.load(std::memory_order_relaxed), floors = g_floors.load(std::memory_order_relaxed);
     const uint32_t fw = static_cast<uint32_t>((dd.Width + 1) / 2), fh = (dd.Height + 1) / 2;
     if (floors && (!g_pud.floor.res || g_pud.floor.res->GetDesc().Width != fw || g_pud.floor.res->GetDesc().Height != fh)) {
         if (g_pud.floor.res) g_host->retire(g_pud.floor.res);
@@ -112,6 +178,7 @@ int pudRun(ID3D12GraphicsCommandList* cl) {
         if (!ownMake(dev, g_pud.floor, like, DXGI_FORMAT_R16G16B16A16_FLOAT, true)) { g_pud.floor.res = nullptr; return 5; }
     }
 
+    timerBegin(pud ? g_pudTime : g_floorTime, cl);
     // the game's reflection as it is now, to blend with
     if (!g_host->flow_transition(g_pud.flowCol, D3D12_RESOURCE_STATE_COPY_SOURCE) ||
         !g_host->flow_transition(g_pud.flowSure, D3D12_RESOURCE_STATE_COPY_SOURCE)) return 6;
@@ -128,74 +195,40 @@ int pudRun(ID3D12GraphicsCommandList* cl) {
         !g_host->flow_transition(g_pud.flowSure, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)) return 6;
 
     rg_descriptors ds{};
-    constexpr uint32_t kSet = 9;                         // the mask is the ninth
-    const uint32_t views = floors ? 3 * kSet : kSet;     // the floors' two steps have as many each
+    const uint32_t views = floors ? 3 * kPudViews : kPudViews;     // the floors' two steps have as many each
     if (!g_host->gpu_descriptors(views, &ds) || ds.count < views) return 7;
-    const auto at = [&](uint32_t i) { return D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(ds.cpu + uint64_t(i) * ds.increment)}; };
-    const auto srv = [&](ID3D12Resource* r, DXGI_FORMAT f, uint32_t i) {
-        D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
-        sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-        sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        sv.Texture2D.MipLevels = 1;
-        sv.Format = f;
-        dev->CreateShaderResourceView(r, &sv, at(i));
-    };
-    const auto uav = [&](ID3D12Resource* r, DXGI_FORMAT f, uint32_t i) {
-        D3D12_UNORDERED_ACCESS_VIEW_DESC uv{};
-        uv.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-        uv.Format = f;
-        dev->CreateUnorderedAccessView(r, nullptr, &uv, at(i));
-    };
     ID3D12Resource* mask = GetTickCount64() - g_pool.maskTick.load(std::memory_order_acquire) < 100 ? g_pool.maskLive.load(std::memory_order_acquire) : nullptr;
     if (mask && (mask->GetDesc().Width != dd.Width || mask->GetDesc().Height != dd.Height)) mask = nullptr;     // none: no puddles of ours, no floors
-    for (uint32_t i = 0; i < views; i += kSet) {            // the puddles, the floors' rays (into a texture of ours), and what they gather
-        srv(depth, typedOf(dd.Format), i);
-        srv(nrm, typedOf(nd.Format), i + 1);
-        srv(vel, typedOf(vd.Format), i + 2);
-        if (i == 2 * kSet) srv(g_pud.floor.res, DXGI_FORMAT_R16G16B16A16_FLOAT, i + 3);
-        else srv(g_pud.scene.res, typedOf(g_pud.scene.res->GetDesc().Format), i + 3);
-        srv(g_pud.colCopy.res, typedOf(cd.Format), i + 4);
-        srv(g_pud.sureCopy.res, typedOf(sd.Format), i + 5);
-        if (i == kSet) uav(g_pud.floor.res, DXGI_FORMAT_R16G16B16A16_FLOAT, i + 6);
-        else uav(col, typedOf(cd.Format), i + 6);
-        uav(sure, typedOf(sd.Format), i + 7);
-        srv(mask, DXGI_FORMAT_R16G16B16A16_UNORM, i + 8);
+    for (uint32_t i = 0; i < views; i += kPudViews) {     // the puddles, the floors' rays (into a texture of ours), and what they gather
+        pudSrv(dev, ds, i, depth, typedOf(dd.Format));
+        pudSrv(dev, ds, i + 1, nrm, typedOf(nd.Format));
+        pudSrv(dev, ds, i + 2, vel, typedOf(vd.Format));
+        if (i == 2 * kPudViews) pudSrv(dev, ds, i + 3, g_pud.floor.res, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        else pudSrv(dev, ds, i + 3, g_pud.scene.res, typedOf(g_pud.scene.res->GetDesc().Format));
+        pudSrv(dev, ds, i + 4, g_pud.colCopy.res, typedOf(cd.Format));
+        pudSrv(dev, ds, i + 5, g_pud.sureCopy.res, typedOf(sd.Format));
+        if (i == kPudViews) pudUav(dev, ds, i + 6, g_pud.floor.res, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        else pudUav(dev, ds, i + 6, col, typedOf(cd.Format));
+        pudUav(dev, ds, i + 7, sure, typedOf(sd.Format));
+        pudSrv(dev, ds, i + 8, mask, DXGI_FORMAT_R16G16B16A16_UNORM);
     }
 
-    const uint64_t k = g_pud.runs++;
-    const uint32_t slot = static_cast<uint32_t>(k % kOwnRing);
-    g_pud.qid[slot].store(0, std::memory_order_release);
-    cl->EndQuery(g_pud.q, D3D12_QUERY_TYPE_TIMESTAMP, slot * 2);
-    const float w = static_cast<float>(dd.Width), h = static_cast<float>(dd.Height);
-    float consts[36] = {w, h, 1.0f / w, 1.0f / h, px, py, jx, jy, nearZ, kWeaponZ, kPuddleMaxDist, 1.0f,
-                        static_cast<float>(cd.Width), static_cast<float>(cd.Height)};
-    cameraAxes(cb, consts + 16);
-    const bool roofReady = g_pool.copies.load(std::memory_order_acquire) > 0;
-    consts[28] = roofReady && pud && g_ripplesOn.load(std::memory_order_relaxed) ? 1.0f : 0.0f;
-    consts[29] = std::clamp(g_rainNow.load(std::memory_order_relaxed), 0.0f, 1.0f);
-    consts[30] = static_cast<float>(static_cast<double>(GetTickCount64() % 1300000ULL) / 1000.0);
-    consts[31] = roofReady && poolAmount() > 0 ? 1.0f : 0.0f;
-    consts[32] = floors ? kFloorRough : 0.0f;
-    consts[33] = consts[34] = consts[35] = 0;
-    cl->SetComputeRootSignature(g_pud.rs);
-    cl->SetComputeRoot32BitConstants(0, 36, consts, 0);
-    cl->SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE{ds.gpu});
-    cl->SetComputeRootShaderResourceView(2, g_pool.roof->GetGPUVirtualAddress());
-    cl->SetComputeRootShaderResourceView(3, g_ceil.buf->GetGPUVirtualAddress());
+    consts[12] = static_cast<float>(cd.Width);
+    consts[13] = static_cast<float>(cd.Height);
+    pudBind(cl, ds, consts);
     if (pud) {
         cl->SetPipelineState(g_pud.pso);
         cl->Dispatch(static_cast<UINT>((dd.Width + 7) / 8), (dd.Height + 7) / 8, 1);
+        timerEnd(g_pudTime, cl);
+        if (floors) timerBegin(g_floorTime, cl);         // other points than the puddles', so nothing to wait for between them
     }
-    cl->EndQuery(g_pud.q, D3D12_QUERY_TYPE_TIMESTAMP, slot * 2 + 1);
-    cl->ResolveQueryData(g_pud.q, D3D12_QUERY_TYPE_TIMESTAMP, slot * 2, 2, g_pud.qrb, slot * 2 * sizeof(uint64_t));
-    if (floors) {                                        // other points than the puddles', so nothing to wait for between them
-        timerBegin(g_floorTime, cl);
+    if (floors) {
         ownTransition(cl, g_pud.floor, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        cl->SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE{ds.gpu + uint64_t(kSet) * ds.increment});
+        cl->SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE{ds.gpu + uint64_t(kPudViews) * ds.increment});
         cl->SetPipelineState(g_pud.floorTrace);
         cl->Dispatch((fw + 7) / 8, (fh + 7) / 8, 1);
         ownTransition(cl, g_pud.floor, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        cl->SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE{ds.gpu + uint64_t(2 * kSet) * ds.increment});
+        cl->SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE{ds.gpu + uint64_t(2 * kPudViews) * ds.increment});
         cl->SetPipelineState(g_pud.floorBlend);
         cl->Dispatch(static_cast<UINT>((dd.Width + 7) / 8), (dd.Height + 7) / 8, 1);
         timerEnd(g_floorTime, cl);
@@ -205,8 +238,39 @@ int pudRun(ID3D12GraphicsCommandList* cl) {
     ub[0].UAV.pResource = col;
     ub[1].UAV.pResource = sure;
     cl->ResourceBarrier(2, ub);
+    return 0;
+}
+
+// Once a picture, right after the game's reflections: first whether there is anything to do.
+int pudRun(ID3D12GraphicsCommandList* cl) {
+    auto* dev = static_cast<ID3D12Device*>(g_host->device());
+    if (!dev || !pudSetup(dev) || !roofBuffer(dev)) return 8;
+    uint32_t counted[2];
+    std::memcpy(counted, g_pud.seenMap, sizeof counted);
+    WaterRest& rest = g_pud.rest;
+    rest.picture(GetTickCount64(), g_gameInside.load(std::memory_order_relaxed), g_rainShare.load(std::memory_order_relaxed), counted[0], counted[1]);
+    g_poolShare.store(rest.share, std::memory_order_relaxed);
+    g_awake.store(rest.awake, std::memory_order_relaxed);
+    if (rest.awake <= 0) g_pud.rested.fetch_add(1, std::memory_order_relaxed);
+    const bool puddles = g_puddlesOn.load(std::memory_order_relaxed) != 0, floors = g_floors.load(std::memory_order_relaxed) != 0;
+    const bool pud = puddles && rest.awake > 0, look = (puddles || g_poolsOn.load(std::memory_order_relaxed)) && rest.looks();
+    if (!pud && !floors && !look) return 0;
+    uint32_t gid = 0;
+    auto* depth = static_cast<ID3D12Resource*>(g_host->flow_texture(g_pud.flowDepth, &gid));
+    auto* nrm = static_cast<ID3D12Resource*>(g_host->flow_texture(g_pud.flowNormals, &gid));
+    if (!depth || !nrm) return 1;
+    float consts[36] = {};
+    if (!pudConstants(depth->GetDesc(), consts)) return 3;
+    const int why = look ? pudLook(cl, dev, depth, nrm, consts) : 0;
+    return pud || floors ? pudMirror(cl, dev, depth, nrm, consts, pud, floors) : why;
+}
+
+// The roof map for the processor (RoofLook) and the log: copied every 16 pictures, and read 12 pictures later.
+void roofBack(ID3D12GraphicsCommandList* cl) {
+    static uint32_t k = 0;                               // this thread of the work only
+    ++k;
     if (g_pool.backMap && k % 16 == 6 && g_pool.backAt.load(std::memory_order_relaxed)) {     // what was copied 12 pictures ago is here by now
-        static uint32_t had = 0, of = 0;                 // this thread of the work only
+        static uint32_t had = 0, of = 0;
         const uint32_t has = g_pool.backMap[10], all = g_pool.backMap[11];
         if (all != of) g_rainShare.store(static_cast<float>(has - had) / static_cast<float>(all - of), std::memory_order_relaxed);
         had = has;
@@ -226,24 +290,14 @@ int pudRun(ID3D12GraphicsCommandList* cl) {
         cl->ResourceBarrier(1, &cb2);
         g_pool.backAt.fetch_add(1, std::memory_order_relaxed);
     }
-    g_pud.qid[slot].store(k + 1, std::memory_order_release);
-    if (k >= kOwnLag) {
-        const uint64_t j = k - kOwnLag;
-        const uint32_t s2 = static_cast<uint32_t>(j % kOwnRing);
-        const uint64_t freq = g_gpuFreq.load(std::memory_order_relaxed);
-        if (g_pud.qid[s2].load(std::memory_order_acquire) == j + 1 && freq) {
-            const uint64_t t0 = g_pud.qmap[s2 * 2], t1 = g_pud.qmap[s2 * 2 + 1];
-            if (t1 > t0) {
-                const double ms = static_cast<double>(t1 - t0) * 1000.0 / static_cast<double>(freq);
-                if (ms < 50.0) {
-                    std::lock_guard<std::mutex> lock(g_pud.statMtx);
-                    g_pud.msSum += ms;
-                    ++g_pud.msN;
-                }
-            }
-        }
-    }
-    return 0;
+}
+
+// Nothing of all this is on: as if it had never run.
+void waterOff() {
+    g_pud.rest = {};
+    g_rainShare.store(-1, std::memory_order_relaxed);
+    g_poolShare.store(1, std::memory_order_relaxed);
+    g_awake.store(1, std::memory_order_relaxed);
 }
 
 }  // namespace

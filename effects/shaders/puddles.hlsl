@@ -12,10 +12,10 @@
 // point by itself every other one along the edge was a mirror and the next one not, sparks of light that changed in each picture.
 // Where the game has no reflection (how sure: 0) its colour is whatever lay in that memory, so each colour counts as much as
 // it is sure. Without that, coloured squares came in the water with Screen Space Reflections on Ultra.
-// A smooth floor inside is no water: with the same sharp picture marble and lacquer became mirrors. There it is softer, and
-// half of it stays the game's own.
+// A smooth floor inside is no water: with the same sharp picture marble and lacquer became mirrors. While the player is inside
+// it stays the game's own; seen from outside it is softer, and half of it the game's.
 #include "water_common.hlsli"
-#define RS "RootConstants(num32BitConstants=36, b0), DescriptorTable(SRV(t0, numDescriptors=6), UAV(u0, numDescriptors=2), SRV(t8)), SRV(t6), SRV(t7), " \
+#define RS "RootConstants(num32BitConstants=36, b0), DescriptorTable(SRV(t0, numDescriptors=6), UAV(u0, numDescriptors=2), SRV(t8)), SRV(t6), SRV(t7), UAV(u2), " \
 	"StaticSampler(s0, filter=FILTER_MIN_MAG_MIP_LINEAR, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP, addressW=TEXTURE_ADDRESS_CLAMP)"
 
 cbuffer Constants : register(b0)
@@ -36,7 +36,9 @@ cbuffer Constants : register(b0)
 	float time;        // seconds
 	float flatWater;   // 1: puddles outside are on
 	float floorMax;    // glossier floors: inside, ground smoother than this too; 0 off
-	float3 unused2;
+	float inside;      // 1: the player is inside, so what is under a ceiling stays the game's
+	float awake;       // how much of all this there is: 0 rests
+	float picture;     // counts them
 };
 static const float kWet = 0.2, kDry = 0.3;       // roughness: water up to the first, no longer from the second on
 
@@ -51,6 +53,7 @@ ByteAddressBuffer ceilings : register(t7);
 Texture2D<float4> maskTex : register(t8);        // pools.hlsl's: y a floor's new roughness, z how much of a glossier floor
 RWTexture2D<float4> ssrColour : register(u0);
 RWTexture2D<unorm float> ssrSure : register(u1);
+RWByteAddressBuffer seen : register(u2);         // look(): how many points of open ground, of how many
 SamplerState linearClamp : register(s0);
 
 // the game's own reflection at this point of its textures: rgb, a how sure
@@ -166,6 +169,11 @@ void main(uint2 id : SV_DispatchThreadID)
 	if (rough >= kDry || puddle <= 0) return;
 	const float3 P = viewPos(float2(id) + 0.5, d);
 	if (P.z < weaponZ) return;
+	const float3 Pw = float3(right.w, up.w, forward.w) + right.xyz * P.x + up.xyz * P.y + forward.xyz * P.z;
+	// under a ceiling, and not water of ours that lies there: 0..1
+	const float ceiling = max(insideAt(roof, ceilings, Pw), notInRain(roof, Pw.xy)) * (1 - saturate(maskTex[id].x * 2));
+	const float much = awake * (1 - inside * saturate(ceiling * 2));
+	if (much < 0.01) return;
 
 	// the surface's normal from the depth (a puddle is flat; the world's normal would need the camera's turn)
 	const int2 i = int2(id);
@@ -175,7 +183,6 @@ void main(uint2 id : SV_DispatchThreadID)
 	float3 N = normalize(cross(dx, dy));
 	const float3 V = normalize(P);
 	if (dot(N, V) > 0) N = -N;
-	const float3 Pw = float3(right.w, up.w, forward.w) + right.xyz * P.x + up.xyz * P.y + forward.xyz * P.z;
 	const float flatness = flatWater > 0 ? smoothstep(kWet, 0.12, rough) * saturate((nWorld.z - 0.96) / 0.03) : 0;     // over to it, not all at once
 	const bool still = flatness > 0.5;
 	if (flatness > 0 || (ripples > 0 && rough < kWet)) {
@@ -191,8 +198,8 @@ void main(uint2 id : SV_DispatchThreadID)
 	float2 s0, lastPx;
 	const float2 hitPx = march(P, N, R, still, false, s0, lastPx);
 	// a floor inside, not water that lies there (hardly any roughness): 0..1
-	const float indoors = max(insideAt(roof, ceilings, Pw), notInRain(roof, Pw.xy)) * lerp(0.5, 1, smoothstep(0.04, 0.12, rough)) * (1 - saturate(maskTex[id].x * 2));
-	const float wetness = (rough < kWet ? 0.75 + 0.25 * (1 - rough / kWet) : 0.75 * smoothstep(kDry, kWet, rough)) * (1 - 0.5 * indoors);
+	const float indoors = ceiling * lerp(0.5, 1, smoothstep(0.04, 0.12, rough));
+	const float wetness = (rough < kWet ? 0.75 + 0.25 * (1 - rough / kWet) : 0.75 * smoothstep(kDry, kWet, rough)) * (1 - 0.5 * indoors) * much;
 	if (hitPx.x < 0) {                                // nothing found: the blurred surroundings
 		const float w = saturate(wetness * strength * 0.6) * puddle;
 		const float4 both = over(games, softScene(lastPx * invSize, float2(0.06, 0.08)), w);
@@ -232,6 +239,26 @@ void main(uint2 id : SV_DispatchThreadID)
 	const float4 both = over(games, colour, w);
 	ssrColour[o] = float4(both.rgb, 1);
 	ssrSure[o] = both.a;
+}
+
+// Is there any ground under the open sky in the picture that is wet, or where a puddle outside may lie? One point of every 8x8,
+// another in each picture. While the player is inside and there is none, all of the above rests (water_rest.h).
+[RootSignature(RS)]
+[numthreads(8, 8, 1)]
+void look(uint2 id : SV_DispatchThreadID)
+{
+	uint was;
+	if (all((id & 7) == 0)) seen.InterlockedAdd(4, 64, was);
+	const uint n = uint(picture);
+	const uint2 p = id * 8 + uint2(n * 5, n * 3 + (n >> 3)) % 8;
+	if (any(p >= uint2(size))) return;
+	const float d = depthTex[p];
+	const float4 nr = normalsTex[p];
+	if (d <= 0 || nr.b * 2 - 1 < 0.8) return;
+	const float3 P = viewPos(float2(p) + 0.5, d);
+	if (P.z < weaponZ || (nr.a >= kDry && (flatWater <= 0 || P.z > 90))) return;
+	const float3 Pw = float3(right.w, up.w, forward.w) + right.xyz * P.x + up.xyz * P.y + forward.xyz * P.z;
+	if (max(insideAt(roof, ceilings, Pw), notInRain(roof, Pw.xy)) < 0.01) seen.InterlockedAdd(0, 1, was);
 }
 
 // glossier floors inside (pools.hlsl makes them smoother). A floor is no mirror: what it shows is soft, and more so the

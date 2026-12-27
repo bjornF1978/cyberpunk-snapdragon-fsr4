@@ -25,6 +25,7 @@ std::atomic<float> g_rainNow{0}, g_rainMoist{0}, g_rainPools{0}, g_feet{0}, g_gr
 std::atomic<uint32_t> g_rainKnown{0};                  // bit 0 intensity, 1 moisture, 2 puddles
 std::atomic<float> g_rainShare{-1};                    // how much of the roof map round the camera has anything in it, 0..1; less than 0: not known
 std::atomic<float> g_poolShare{1};                     // how much of the water there is for that reason, 0..1
+std::atomic<float> g_awake{1};                         // 0: no water can be seen from in here, so nothing is done for it (water_rest.h)
 std::atomic<uint64_t> g_feetTick{0};
 std::atomic<uint64_t> g_groundTick{0};
 // the height of the ground under the player (askCeilings), or without rays the player's own
@@ -94,7 +95,7 @@ struct Pools {
     std::atomic<uint64_t> backAt{0};
 };
 Pools g_pool;
-OwnTimer g_poolMaskTime, g_poolDrawTime, g_floorTime;   // g_floorTime, the glossier floors' rays by themselves
+OwnTimer g_poolMaskTime, g_poolDrawTime, g_pudTime, g_lookTime, g_floorTime;   // g_floorTime, the glossier floors' rays by themselves
 constexpr uint64_t kCellBytes = 256ull * 256 * 32 * 2;   // as in pools.hlsl: two sizes of places, eight words each
 const char* const kPoolWhy[] = {"ran", "off or dry", "the player's place is not known", "setup", "no texture", "no camera", "memory",
 	"state", "descriptors", "not a direct list", "formats"};
@@ -107,11 +108,9 @@ float poolAmount() {   // 0 = no puddles outside now
     if (on == 1) return most * std::clamp(std::max(g_rainPools.load(), g_rainMoist.load() * 0.6f), 0.0f, 1.0f);
     return 0.0f;
 }
-bool pudWanted() { return g_puddlesOn.load(std::memory_order_acquire) || g_floors.load(std::memory_order_acquire); }   // the reflections
-bool roofWanted() {
-    if (g_floors.load(std::memory_order_acquire)) return true;
-    return g_poolsOn.load(std::memory_order_acquire) || (g_puddlesOn.load(std::memory_order_acquire) && g_ripplesOn.load(std::memory_order_acquire));
-}
+// is the last picture's lit scene needed, for reflections?
+bool sceneWanted() { return g_floors.load(std::memory_order_acquire) || (g_puddlesOn.load(std::memory_order_acquire) && g_awake.load(std::memory_order_relaxed) > 0); }
+bool roofWanted() { return g_puddlesOn.load(std::memory_order_acquire) || g_poolsOn.load(std::memory_order_acquire) || g_floors.load(std::memory_order_acquire); }
 // the camera's axes in the world and its place: cb12 rows 9-11 and row 0
 void cameraAxes(const float* cb, float out[12]) {
     for (int r = 0; r < 3; ++r) {
@@ -124,23 +123,36 @@ struct Puddles {
     std::atomic<bool> ready{false}, failed{false};
     ID3D12RootSignature* rs = nullptr;
     ID3D12PipelineState* pso = nullptr;
-    ID3D12PipelineState *floorTrace = nullptr, *floorBlend = nullptr;
+    ID3D12PipelineState *floorTrace = nullptr, *floorBlend = nullptr, *look = nullptr;
     OwnTex scene, colCopy, sureCopy, floor;
     ULONGLONG sceneTick = 0;
     rg_handle flowScene = 0, flowDepth = 0, flowNormals = 0, flowVel = 0, flowCol = 0, flowSure = 0, wrapCopy = 0, wrapRun = 0;
-    ID3D12QueryHeap* q = nullptr;
-    ID3D12Resource* qrb = nullptr;
-    const uint64_t* qmap = nullptr;
-    std::array<std::atomic<uint64_t>, kOwnRing> qid{};
-    uint64_t runs = 0;
-    std::atomic<uint64_t> ran{0}, skipped{0}, copies{0};
-    std::mutex statMtx;
-    double msSum = 0;
-    uint64_t msN = 0;
+    ID3D12Resource *seen = nullptr, *seenBack = nullptr;     // what look() counts, and as the processor reads it
+    const uint32_t* seenMap = nullptr;
+    WaterRest rest;                                      // the thread that records the reflections only
+    std::atomic<uint64_t> ran{0}, skipped{0}, rested{0}, copies{0};
     std::atomic<int> lastWhy{0};
 };
 Puddles g_pud;
 const char* const kPudWhy[] = {"ran", "no texture", "not writable", "no camera", "no last picture", "memory", "state", "descriptors", "setup"};
+
+ID3D12Resource* ownBuffer(ID3D12Device* dev, uint64_t bytes, bool readback) {
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = readback ? D3D12_HEAP_TYPE_READBACK : D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    rd.Width = bytes;
+    rd.Height = 1;
+    rd.DepthOrArraySize = 1;
+    rd.MipLevels = 1;
+    rd.SampleDesc.Count = 1;
+    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    rd.Flags = readback ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    ID3D12Resource* res = nullptr;
+    dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, readback ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COMMON,
+        nullptr, IID_PPV_ARGS(&res));
+    return res;
+}
 
 bool pudSetup(ID3D12Device* dev) {
     if (g_pud.ready.load(std::memory_order_acquire)) return true;
@@ -156,29 +168,17 @@ bool pudSetup(ID3D12Device* dev) {
     ok = ok && SUCCEEDED(dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&g_pud.floorTrace)));
     pd.CS = {kPud_floorBlend, sizeof(kPud_floorBlend)};
     ok = ok && SUCCEEDED(dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&g_pud.floorBlend)));
-    D3D12_QUERY_HEAP_DESC qd{};
-    qd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
-    qd.Count = kOwnRing * 2;
-    ok = ok && SUCCEEDED(dev->CreateQueryHeap(&qd, IID_PPV_ARGS(&g_pud.q)));
-    D3D12_HEAP_PROPERTIES hp{};
-    hp.Type = D3D12_HEAP_TYPE_READBACK;
-    D3D12_RESOURCE_DESC rd{};
-    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    rd.Width = kOwnRing * 2 * sizeof(uint64_t);
-    rd.Height = 1;
-    rd.DepthOrArraySize = 1;
-    rd.MipLevels = 1;
-    rd.SampleDesc.Count = 1;
-    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    pd.CS = {kPud_look, sizeof(kPud_look)};
+    ok = ok && SUCCEEDED(dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&g_pud.look)));
     void* p = nullptr;
-    ok = ok && SUCCEEDED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                                      IID_PPV_ARGS(&g_pud.qrb))) && SUCCEEDED(g_pud.qrb->Map(0, nullptr, &p));
+    ok = ok && (g_pud.seen = ownBuffer(dev, 16, false)) != nullptr && (g_pud.seenBack = ownBuffer(dev, 16, true)) != nullptr &&
+         SUCCEEDED(g_pud.seenBack->Map(0, nullptr, &p));
     if (!ok) {
         g_pud.failed.store(true, std::memory_order_release);
         logWarn("Puddles: the pipeline could not be made; they stay the game's.");
         return false;
     }
-    g_pud.qmap = static_cast<const uint64_t*>(p);
+    g_pud.seenMap = static_cast<const uint32_t*>(p);
     g_pud.ready.store(true, std::memory_order_release);
     logInfo("Puddles: pipeline ready.");
     return true;
@@ -196,7 +196,7 @@ bool pudCopyOf(ID3D12Device* dev, OwnTex& t, const D3D12_RESOURCE_DESC& like) {
 }
 
 uint32_t puddleCopy(const rg_node_info* info) {
-    if (!pudWanted() || !info || !info->cmdlist || !g_host || info->view != 0) return 0;
+    if (!sceneWanted() || !info || !info->cmdlist || !g_host || info->view != 0) return 0;
     auto* cl = static_cast<ID3D12GraphicsCommandList*>(info->cmdlist);
     auto* dev = static_cast<ID3D12Device*>(g_host->device());
     uint32_t gid = 0;
@@ -219,24 +219,6 @@ uint32_t puddleCopy(const rg_node_info* info) {
         logInfo(buf);
     }
     return 0;
-}
-
-ID3D12Resource* ownBuffer(ID3D12Device* dev, uint64_t bytes, bool readback) {
-    D3D12_HEAP_PROPERTIES hp{};
-    hp.Type = readback ? D3D12_HEAP_TYPE_READBACK : D3D12_HEAP_TYPE_DEFAULT;
-    D3D12_RESOURCE_DESC rd{};
-    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    rd.Width = bytes;
-    rd.Height = 1;
-    rd.DepthOrArraySize = 1;
-    rd.MipLevels = 1;
-    rd.SampleDesc.Count = 1;
-    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-    rd.Flags = readback ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-    ID3D12Resource* res = nullptr;
-    dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, readback ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COMMON,
-        nullptr, IID_PPV_ARGS(&res));
-    return res;
 }
 
 // The roof map's buffer (new ones are all 0: header word 3 = 0, "nothing known"). A buffer needs no states between lists.
@@ -344,25 +326,10 @@ bool poolSetup(ID3D12Device* dev) {
     return true;
 }
 
-// In rooms the game keeps apart from the city its rain map is empty: no water there, also further off than the shader's own look
-// (notInRain) goes. It dries up and comes back in a second.
-float poolShare() {
-    static float share = 1;                              // this thread of the work only
-    static bool dry = false;
-    static uint64_t last = GetTickCount64();
-    const uint64_t now = GetTickCount64();
-    const float known = g_rainShare.load(std::memory_order_relaxed), step = std::min(static_cast<float>(now - last) / 1000.0f, 0.2f);
-    last = now;
-    dry = known >= 0 && known < (dry ? 0.03f : 0.015f);
-    share = std::clamp(share + (dry ? -step : step), 0.0f, 1.0f);
-    g_poolShare.store(share, std::memory_order_relaxed);
-    return share;
-}
-
 // The mask, after the game's own rain step (also when it does not rain): where water lies.
 int poolMask(ID3D12GraphicsCommandList* cl) {
-    const float amount = poolAmount() * poolShare();
     const uint32_t floors = g_floors.load(std::memory_order_acquire);
+    const float amount = poolAmount() * g_poolShare.load(std::memory_order_relaxed) * (floors ? 1.0f : g_awake.load(std::memory_order_relaxed));
     if ((amount < 0.02f && !floors) || !g_pool.copies.load(std::memory_order_acquire)) return 1;
     if (GetTickCount64() - g_feetTick.load(std::memory_order_acquire) > 2000) return 2;
     if (cl->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT) return 9;

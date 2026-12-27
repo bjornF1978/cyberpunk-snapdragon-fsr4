@@ -321,26 +321,16 @@ void snapshot(uint64_t dtMs) {
         }
     }
     {   // puddles
-        double ms = 0;
-        uint64_t n = 0;
-        {
-            std::lock_guard<std::mutex> lock(g_pud.statMtx);
-            ms = g_pud.msSum;
-            n = g_pud.msN;
-            g_pud.msSum = 0;
-            g_pud.msN = 0;
-        }
-        const uint64_t ran = g_pud.ran.exchange(0), skipped = g_pud.skipped.exchange(0), copies = g_pud.copies.exchange(1);
-        uint64_t cn = 0;
-        const double copyMs = timerTake(g_pudCopyTime, &cn);
-        const double pudMs = n ? ms / static_cast<double>(n) : 0.0;
+        const uint64_t ran = g_pud.ran.exchange(0), skipped = g_pud.skipped.exchange(0), rested = g_pud.rested.exchange(0), copies = g_pud.copies.exchange(1);
+        uint64_t cn = 0, n = 0, ln = 0;
+        const double copyMs = timerTake(g_pudCopyTime, &cn), pudMs = timerTake(g_pudTime, &n), lookMs = timerTake(g_lookTime, &ln);
         if (ran || skipped) {
-            char line[260];
+            char line[320];
             std::snprintf(line, sizeof line,
-                "  PUDDLES ran %llu, not %llu (last: %s), scene copies %llu | %.3f ms on the card (%llu timed) + the copy %.3f ms (%llu timed)",
-                          static_cast<unsigned long long>(ran), static_cast<unsigned long long>(skipped),
+                "  PUDDLES ran %llu, %llu of them at rest, not %llu (last: %s), scene copies %llu | %.3f ms on the card (%llu timed) + the copy %.3f ms (%llu timed) + the look for open ground %.3f ms (%llu timed)",
+                          static_cast<unsigned long long>(ran), static_cast<unsigned long long>(rested), static_cast<unsigned long long>(skipped),
                           kPudWhy[g_pud.lastWhy.load()], static_cast<unsigned long long>(copies ? copies - 1 : 0),
-                          pudMs, static_cast<unsigned long long>(n), copyMs, static_cast<unsigned long long>(cn));
+                          pudMs, static_cast<unsigned long long>(n), copyMs, static_cast<unsigned long long>(cn), lookMs, static_cast<unsigned long long>(ln));
             logInfo(line);
         }
         uint64_t fn = 0;
@@ -353,7 +343,6 @@ void snapshot(uint64_t dtMs) {
         logPeople();
         uint64_t mn = 0, dn = 0;   // outside
         const double maskMs = timerTake(g_poolMaskTime, &mn), drawMs = timerTake(g_poolDrawTime, &dn);
-        const double poolMs = (mn ? maskMs : 0.0) + (dn ? drawMs : 0.0);
         const uint64_t masks = g_pool.masks.exchange(0), draws = g_pool.draws.exchange(0), notMade = g_pool.notMade.exchange(0);
         if (roofWanted()) {
             const uint32_t known = g_rainKnown.load();
@@ -395,10 +384,16 @@ void snapshot(uint64_t dtMs) {
                 logInfo(line);
             }
         }
-        // each by itself: what both need (the scene's copy, the mask) stands with the puddles when they want it
+        // For the menu, ms of every picture, also those a step was not made in. What both need (the scene's copy, the mask) stands
+        // with the puddles when they want it, but with the floors while the water rests.
+        const double pictures = static_cast<double>(std::max<uint64_t>({ran + skipped, masks + notMade, 1}));
+        const auto each = [&](double ms, uint64_t times) { return ms * std::min(static_cast<double>(times) / pictures, 1.0); };
         const bool water = g_puddlesOn.load() != 0, outside = poolAmount() >= 0.02f, floors = g_floors.load() != 0;
-        g_pubPudMs.store(static_cast<float>((water && ran ? pudMs + copyMs : 0.0) + (outside ? poolMs : 0.0)), std::memory_order_relaxed);
-        g_pubFloorMs.store(floors && ran ? static_cast<float>(floorMs + (water ? 0.0 : copyMs) + (outside ? 0.0 : poolMs)) : 0.0f, std::memory_order_relaxed);
+        const double copyEach = each(copyMs, cn), poolEach = each(maskMs, mn) + each(drawMs, dn);
+        const double up = floors ? 1.0 - std::min(static_cast<double>(rested) / pictures, 1.0) : 1.0;
+        const double shared = ((water ? copyEach : 0.0) + (outside ? poolEach : 0.0)) * up;
+        g_pubPudMs.store(static_cast<float>(each(pudMs, n) + each(lookMs, ln) + shared), std::memory_order_relaxed);
+        g_pubFloorMs.store(floors ? static_cast<float>(each(floorMs, fn) + copyEach + poolEach - shared) : 0.0f, std::memory_order_relaxed);
     }
 
     if (g_abReset.exchange(false, std::memory_order_acq_rel)) {   // a setting changed, measure anew

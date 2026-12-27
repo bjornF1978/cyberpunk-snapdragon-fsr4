@@ -15,6 +15,7 @@ $shaders = @(
 	('empty', 'nothing', 'cs', 'kNothing', 'empty_nothing'),
 	('empty', 'sharpening', 'cs', 'kSharpening', 'empty_sharpening'),
 	('puddles', 'main', 'cs', 'kPuddles', 'puddles_cs'),
+	('puddles', 'look', 'cs', 'kPud_look', 'pud_look'),
 	('puddles', 'floorTrace', 'cs', 'kPud_floorTrace', 'pud_floorTrace'),
 	('puddles', 'floorBlend', 'cs', 'kPud_floorBlend', 'pud_floorBlend'),
 	('people', 'down', 'cs', 'kPeople_down', 'people_down', '-HV', '2018'),

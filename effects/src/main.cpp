@@ -6,6 +6,7 @@
 //   timing.h                         what everything takes on the graphics card, and coarse shading of the G-buffer's draws
 //   coarse.h                         where the picture may be shaded coarsely without it showing (shaders\vrs_map, light_map)
 //   water.h, water_passes.h          puddles outside, sharp reflections in them, glossier floors (shaders\pools, puddles)
+//   water_rest.h                     when no water can be seen from inside, so that nothing is done for it
 //   people.h                         where the people are, for coarse shading and npu-fsr4's scene colour (shaders\people)
 //   capture.h                        the game's own buffers as files, for the photo key
 //   hooks.h                          everything is connected to REDGraph
@@ -51,11 +52,13 @@
 #include "puddles_cs.h"
 #include "ground_under.h"
 #include "roof_look.h"
+#include "water_rest.h"
 #include "pool_roof.h"
 #include "pool_field.h"
 #include "pool_mask.h"
 #include "pool_vs.h"
 #include "pool_ps.h"
+#include "pud_look.h"
 #include "pud_floorTrace.h"
 #include "pud_floorBlend.h"
 #include "people_down.h"

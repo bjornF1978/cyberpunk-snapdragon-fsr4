@@ -94,6 +94,10 @@ int main()
 	found("the delay, a mouse read as it comes", {40, 20, 3, 0, true, false}, 3);
 	found("the delay, a game that smooths a little", {40, 20, 3, .25, true, true}, 9);
 	check(!play({30, 20, .5, 0, false, true}).good, "a hand that rests gives no delay");
+	check(std::abs(fpsGained(50, 1, -1) + 50. / 19) < .001, "1 ms spent at 50 FPS is 2.6 FPS");
+	check(std::abs(fpsGained(100, 2, -1) + 100. / 19) < .001, "with pictures in between it is as many per cent of the FPS shown");
+	check(std::abs(fpsGained(80, 2, 1) - (80 - 2000. / 26)) < .001, "1 ms saved at 40 drawn and 80 shown: 3.1 FPS would be lost without it");
+	check(fpsGained(0, 2, 1) == 0 && fpsGained(900, 1, -1) == 0, "no FPS, or more ms than there are: nothing is said");
 	LARGE_INTEGER ta, tb, tf;
 	QueryPerformanceFrequency(&tf);
 	QueryPerformanceCounter(&ta);

@@ -5,6 +5,14 @@
 #include <algorithm>
 #include <mutex>
 
+// What milliseconds saved on the card in each picture the game draws (below 0: spent) mean at this speed: the FPS that would be
+// lost without the saving, or won without the cost (then below 0). With pictures in between two are shown for each one drawn.
+inline double fpsGained(double fps, int shownForEach, double saved)
+{
+	const double drawn = fps > 0 ? 1000 * shownForEach / fps : 0;    // milliseconds from one drawn picture to the next
+	return fps < 1 || drawn + saved < 1 ? 0 : fps - 1000 * shownForEach / (drawn + saved);
+}
+
 class FpsMeter {
 public:
 	struct Slow { double mean = 0, second = 0, picture = 0; };       // FPS, FPS of the slowest second, ms of the slowest picture

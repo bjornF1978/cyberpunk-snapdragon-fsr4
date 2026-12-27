@@ -207,6 +207,7 @@ in per cent of the NPU.
   inside (both effects), and the photo look (faces).
 - **Improved NPC faces** (faces): lifelike skin and light, how often, how many, how far away, sharper faces and livelier eyes.
 - **Water puddle effects** (effects): extra puddles outside, how much of them, sharp reflections close to ray tracing, and waves.
+  Inside they leave everything as the game made it, and cost nothing while no open ground is in sight.
 
 **Performance tweaks** (effects) are off from the start, and make the picture a little worse for more FPS. Two kinds: some of the
 game's effects run every other picture and its sharpening is off, and surfaces and light are worked out coarser where it hardly

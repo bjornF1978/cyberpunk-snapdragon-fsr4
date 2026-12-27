@@ -12,9 +12,14 @@ uint32_t onPuddleRun(void*, const rg_node_info* info) {
     // the coarse shading map is made here: after the game's reflections, on the direct list, every frame
     uint32_t mapState = onVrsMap(nullptr, info);
     mapState |= onLightMap(info);
-    if (!pudWanted() || !info || !info->cmdlist || !g_host || info->view != 0) return mapState;
+    if (!info || !info->cmdlist || !g_host || info->view != 0) return mapState;
+    if (!roofWanted()) {
+        waterOff();
+        return mapState;
+    }
     auto* cl = static_cast<ID3D12GraphicsCommandList*>(info->cmdlist);
     const int why = pudRun(cl);
+    roofBack(cl);
     if (why == 0) g_pud.ran.fetch_add(1, std::memory_order_relaxed);
     else g_pud.skipped.fetch_add(1, std::memory_order_relaxed);
     if (g_pud.lastWhy.exchange(why, std::memory_order_relaxed) != why) {

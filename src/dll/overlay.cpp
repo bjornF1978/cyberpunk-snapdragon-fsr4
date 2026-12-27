@@ -169,13 +169,10 @@ static double picturesPerSecond()
 // Does the game draw its world? Its own menus run at hundreds of FPS, where a tenth of a millisecond is tens of FPS, and
 // the figures of the parts are left over from before.
 static bool playing() { return testFps > 0 || upscaler::status().running; }
-// What milliseconds saved on the card (below 0: spent) mean in FPS at the speed of now, while the card is what holds the game back.
-static double fpsFor(double saved)
-{
-	const double fps = playing() ? picturesPerSecond() : 0;
-	if (fps < 1 || 1000 / fps + saved < 1) return 0;
-	return fps - 1000 / (1000 / fps + saved);
-}
+// How many pictures are shown for each one the game draws.
+static int shownForEach() { return frames::running() ? 2 : 1; }
+// The FPS that milliseconds saved on the card mean now (below 0: spent), while the card is what holds the game back.
+static double fpsFor(double saved) { return playing() ? fpsGained(picturesPerSecond(), shownForEach(), saved) : 0; }
 static std::wstring fpsText(double saved)
 {
 	if (!playing()) return {};
@@ -478,7 +475,7 @@ static std::vector<std::wstring> help()
 			L"Less work for the graphics card: parts of the game's picture are made every other time, and what is near you in less detail. On the right the FPS it gives now; grey: the processor holds the game back, so less of it shows.",
 			L"More lifelike faces and eyes, by networks on the NPU. On the right how much of the NPU they use.",
 			L"Colours and glossier floors on top of the game's own. On the right the FPS it costs, with the mod's scaling to the screen: Colour and contrast is made in the same step.",
-			L"Puddles and wet streets: more puddles under the open sky, sharp reflections in them, and waves. On the right the FPS it costs."};
+			L"Puddles and wet streets: more puddles under the open sky, sharp reflections in them, and waves. On the right the FPS it costs. Inside, with no open ground in sight, all of it rests and costs nothing."};
 		const int g = groupOf(selected);
 		if (g == settings::kPerformance)
 			return {what[g], pick(settings::groupChoice(g), {L"Off: the game's own quality. Your own choices are kept under Custom.",
@@ -533,7 +530,7 @@ static std::vector<std::wstring> help()
 		return {L"How much of the ground the extra puddles cover.",
 			pick(settings::poolMost, {L"little: here and there.", L"medium: clearly wet streets.", L"a lot: most of the ground."})};
 	case kPuddles:
-		return {L"Sharp reflections in puddles and on wet ground, close to what ray tracing gives but far cheaper. They follow what is on the screen, so things outside it are not seen in them.",
+		return {L"Sharp reflections in puddles and on wet ground, close to what ray tracing gives but far cheaper. They follow what is on the screen, so things outside it are not seen in them. Floors inside stay the game's.",
 			settings::ownPuddles ? L"on: like a mirror." : L"off: the game's own reflections."};
 	case kRipples:
 		return {L"Small waves on the puddles outside, and rings in them when it rains.",
@@ -804,7 +801,7 @@ static std::vector<Line> menuLines()
 		L"   (not for HDR pictures)", L"   (rests: FSR 4 needs all of the NPU above 2K)", L"   (network files not installed)"};
 	const effects::WaterParts water = waterParts();
 	const double floorCost = fx.active && settings::floors ? double(water.floors) : 0;
-	const double scalerCost = settings::sceneColour ? double(costs::finalScaler) : 0;
+	const double scalerCost = settings::sceneColour ? double(costs::finalScaler) * shownForEach() : 0;     // it works on every picture shown
 	if (settings::groupChoice(settings::kScene) != settings::kGroupOff) gives(-(scalerCost + floorCost));
 	group(kSceneItem);
 	if (settings::sceneColour) gives(-scalerCost);

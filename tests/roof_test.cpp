@@ -1,7 +1,8 @@
 // The rule for ceilings that no ray meets (effects/src/roof_look.h) and the ones beside it (ground_under.h).
-// Run with: test.ps1 roof
+// And when the puddles rest (water_rest.h). Run with: test.ps1 roof
 #include "../effects/src/ground_under.h"
 #include "../effects/src/roof_look.h"
+#include "../effects/src/water_rest.h"
 #include <cstdio>
 #include <functional>
 static int wrong = 0;
@@ -47,6 +48,46 @@ int main()
 	check(whatIsAbove(RoofLook{}, x, y, 163, 25, 240) == Above::notKnown, "no map yet");
 	SecondLook s;
 	check(!believe(s, true, 163, false, 163, true) && believe(s, true, 163, false, 163, true), "another answer counts the second time");
+
+	// a walk, at 40 pictures a second: the game says inside or outside, the rain map has something or not, and so much of the
+	// picture is open ground, which is only counted when asked for
+	WaterRest r;
+	uint64_t now = 5000;
+	uint32_t open = 0, of = 0, asked = 0;
+	const auto walk = [&](double seconds, int says, float map, float ground) {
+		for (int i = 0; i < int(seconds * 40); ++i) {
+			r.picture(now += 25, says, map, open, of);
+			if (r.looks()) open += uint32_t(ground * 14400), of += 14400, ++asked;
+		}
+	};
+	walk(3, 0, 1, 0);
+	check(r.awake == 1 && r.inside == 0 && r.share == 1 && !asked, "outside the water never rests, whatever is in the picture");
+	walk(.5, 1, 1, 0);
+	check(r.awake == 1 && r.inside > .4f && r.inside < .6f, "through the door: the floor goes over to the game's own in a second");
+	walk(3, 1, 1, 0);
+	check(r.awake == 0 && r.inside == 1 && r.share == 1, "a room without a view: all rests");
+	walk(.3, 1, 1, .02f);
+	check(r.awake > .4f, "open ground comes into view: the water is on its way back at once");
+	walk(.3, 1, 1, .02f);
+	check(r.awake == 1, "and wholly there after half a second");
+	walk(20, 1, 1, .02f);
+	check(r.awake == 1, "it stays as long as the ground is seen");
+	walk(.5, 1, 1, 0);
+	check(r.awake == 1, "a glance away does not end it");
+	walk(2, 1, 1, .0002f);
+	check(r.awake == 0, "a few stray points are no ground");
+	asked = 0;
+	walk(3, 1, .001f, .5f);
+	check(r.awake == 0 && r.share == 0, "a room kept apart from the city has no water");
+	asked = 0;
+	walk(1, 1, .001f, .5f);
+	check(!asked, "and nobody looks for any");
+	walk(3, -1, .001f, 0);
+	check(r.awake == 0, "the same without an answer from the game");
+	walk(.05, 0, .001f, 0);
+	check(r.awake > 0, "out again: awake at once");
+	walk(1.2, 0, 1, 0);
+	check(r.awake == 1 && r.inside == 0 && r.share == 1, "and all of it back");
 	printf(wrong ? "%d WRONG\n" : "all right\n", wrong);
 	return wrong != 0;
 }
